@@ -17,3 +17,19 @@ function subscribe(onChange: () => void) {
 export function useIsMobile() {
   return useSyncExternalStore(subscribe, isMobileNow, () => false);
 }
+
+/** 데스크톱 화면 기준: Tailwind `lg`(1024px) 이상 — 우측 메모 컬럼이 따로 서는 폭 */
+export const DESKTOP_QUERY = "(min-width: 1024px)";
+
+const isDesktopNow = () => typeof window !== "undefined" && window.matchMedia(DESKTOP_QUERY).matches;
+
+function subscribeDesktop(onChange: () => void) {
+  const mql = window.matchMedia(DESKTOP_QUERY);
+  mql.addEventListener("change", onChange);
+  return () => mql.removeEventListener("change", onChange);
+}
+
+/** 데스크톱(2열) 화면 여부 (서버 렌더에서는 false) */
+export function useIsDesktop() {
+  return useSyncExternalStore(subscribeDesktop, isDesktopNow, () => false);
+}

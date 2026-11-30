@@ -16,7 +16,7 @@ import { GlassButton, GlassInput, GlassPanel, Kbd } from "@/components/ui/Glass"
 import { parseTags } from "./TodoBoard";
 import { DETAIL_RELOAD_EVENT } from "@/store/assistant";
 
-export function TaskDetailPanel() {
+export function TaskDetailPanel({ variant = "panel" }: { variant?: "panel" | "side" }) {
   const selectedTodoId = useCockpit((s) => s.selectedTodoId);
   // 닫히는 애니메이션 동안 마지막 내용을 유지
   const [shownId, setShownId] = useState(selectedTodoId);
@@ -26,14 +26,18 @@ export function TaskDetailPanel() {
   const todo = useCockpit(
     (s) => s.todos.find((t) => t.id === shownId) ?? s.overdue.find((t) => t.id === shownId),
   );
-  if (!todo) return <div className="h-[300px]" />;
-  return <DetailBody key={todo.id} todo={todo} />;
+  if (!todo) return <div className={variant === "side" ? SIDE_HEIGHT : "h-[300px]"} />;
+  return <DetailBody key={todo.id} todo={todo} variant={variant} />;
 }
+
+/** 데스크톱 우측 열 하단 패널 높이: 위쪽 메모가 충분히 남도록 화면 높이에 비례, 상·하한 고정 */
+const SIDE_HEIGHT = "h-[clamp(320px,50dvh,480px)]";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
-/** 상세 편집 본문. panel = 하단 슬라이드 패널, modal = 검색·요약 뷰의 수정 모달 */
-export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: "panel" | "modal" }) {
+/** 상세 편집 본문. panel = 태블릿 하단 슬라이드 패널, side = 데스크톱 우측 열 하단, modal = 검색·요약 뷰·모바일 수정 모달 */
+export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: "panel" | "side" | "modal" }) {
+  const side = variant === "side";
   const styleOf = useCategoryStyle();
   const CATEGORIES = useCategoryLabels();
   const bumpRev = useCockpit((s) => s.bumpRev);
@@ -231,7 +235,9 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
         // 모바일: 메모·하위 작업을 상하로 쌓으므로 더 높게
         variant === "modal"
           ? "h-[min(640px,88dvh)] w-[min(960px,calc(100vw-24px))] bg-white/90 shadow-2xl md:h-[min(520px,80vh)]"
-          : "h-[560px] md:h-[300px]",
+          : side
+            ? SIDE_HEIGHT
+            : "h-[560px] md:h-[300px]",
       )}
     >
       {/* 상단 바 */}
@@ -288,7 +294,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
         )}
         <GlassButton onClick={() => selectTodo(null)} className="shrink-0 gap-1 px-2" title="닫기" aria-label="닫기">
           <ChevronDown className="size-4 shrink-0" />
-          <span className="hidden gap-1 sm:flex">
+          <span className={cn("hidden gap-1", side ? "2xl:flex" : "sm:flex")}>
             {formatCombo(closeCombo).map((k) => (
               <Kbd key={k}>{k}</Kbd>
             ))}
@@ -296,10 +302,20 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
         </GlassButton>
       </div>
 
-      {/* 모바일: 메모(상) · 하위 작업(하) / 태블릿 이상: 좌우 */}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1.2fr)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:grid-rows-1">
+      {/* 모바일·데스크톱 우측 열(좁은 폭): 메모(상) · 하위 작업(하) / 태블릿·모달: 좌우 */}
+      <div
+        className={cn(
+          "grid min-h-0 flex-1 grid-rows-[minmax(0,1.2fr)_minmax(0,1fr)]",
+          !side && "md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:grid-rows-1",
+        )}
+      >
         {/* 메모 + 속성 */}
-        <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto border-b border-black/5 px-4 py-4 scroll-thin sm:px-6 md:border-b-0 md:border-r">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto border-b border-black/5 px-4 py-4 scroll-thin",
+            side ? "py-3" : "sm:px-6 md:border-b-0 md:border-r",
+          )}
+        >
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
             <select
               value={todo.category}

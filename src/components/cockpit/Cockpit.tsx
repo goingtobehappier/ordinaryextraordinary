@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { isFullView, useCockpit, type ShortcutAction } from "@/store/cockpit";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
-import { isMobileNow, useIsMobile } from "@/hooks/useIsMobile";
+import { isMobileNow, useIsDesktop, useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/cn";
 import { useAssistant } from "@/store/assistant";
 import { AssistantChat } from "./AssistantChat";
@@ -167,6 +167,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   const loadCategories = useCategories((s) => s.load);
   const categoryEditorOpen = useCategories((s) => s.editorOpen);
   const isMobile = useIsMobile();
+  const isDesktop = useIsDesktop();
   const mobileTab = useAssistant((s) => s.mobileTab);
   // PC·태블릿: 우측 메모 패널 ↔ O.E. Buddy 교체 / 모바일: 하단 탭으로 전환
   const assistantOpen = useAssistant((s) => s.open) && !isMobile;
@@ -243,6 +244,8 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   // 다른 기기(PC ↔ 모바일)의 변경을 실시간 반영 (사용자당 1회 구독, 언마운트 시 해제)
   useRealtimeSync(user.id);
 
+  const detailOpen = !!selectedTodoId && !isFullView(view);
+
   /** 우측 메모 패널 자리: PC에서 O.E. Buddy를 열면 같은 위치·크기로 대화창과 교체 (메모는 숨기기만 해 입력 중 내용 보존) */
   const memoSlot = (className?: string) => (
     <div data-tour="memo" className={cn("flex min-h-0 min-w-0", className)}>
@@ -276,13 +279,13 @@ function CockpitApp({ user }: { user: CockpitUser }) {
           ) : (
             <TodoBoard />
           )}
-          {/* 하단 상세 패널: 모바일은 편집 모달로 대신함 */}
-          {!isMobile && (
+          {/* 태블릿: 할 일 목록 아래 상세 패널 (모바일은 편집 모달, 데스크톱은 우측 열 하단) */}
+          {!isMobile && !isDesktop && (
             <div
               className={`grid print:hidden transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                selectedTodoId && !isFullView(view) ? "grid-rows-[1fr] opacity-100" : "-mt-3 grid-rows-[0fr] opacity-0 sm:-mt-4 lg:-mt-5"
+                detailOpen ? "grid-rows-[1fr] opacity-100" : "-mt-3 grid-rows-[0fr] opacity-0 sm:-mt-4"
               }`}
-              aria-hidden={!selectedTodoId || isFullView(view)}
+              aria-hidden={!detailOpen}
               data-keep-selection
             >
               <div className="min-h-0 overflow-hidden">
@@ -292,16 +295,35 @@ function CockpitApp({ user }: { user: CockpitUser }) {
           )}
         </div>
 
-        {view === "month" ? (
-          // 월간 보기: 우측 = 선택 날짜의 과업 리스트(상단) + Daily Memopad(하단)
-          // 모바일: 상하 / 태블릿: 좌우 2열 / 데스크톱: 우측 열 안에서 상하
-          <div className="grid h-[900px] min-w-0 grid-rows-2 gap-3 sm:gap-4 md:h-[480px] md:grid-cols-2 md:grid-rows-1 lg:h-auto lg:min-h-0 lg:grid-cols-1 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
-            <DayTaskPanel />
-            {memoSlot()}
-          </div>
-        ) : (
-          memoSlot("h-[520px] lg:h-auto")
-        )}
+        {/* 우측 열: 메모(월간은 과업 리스트 + 메모) 위, 데스크톱에서는 그 아래에 상세 패널이 열림
+            좌측 할 일 목록·타임블록은 가리지 않고, 메모와 상세가 각자 내부 스크롤 */}
+        <div className="flex min-w-0 flex-col lg:min-h-0">
+          {view === "month" ? (
+            // 월간 보기: 우측 = 선택 날짜의 과업 리스트(상단) + Daily Memopad(하단)
+            // 모바일: 상하 / 태블릿: 좌우 2열 / 데스크톱: 우측 열 안에서 상하
+            <div className="grid h-[900px] min-w-0 grid-rows-2 gap-3 sm:gap-4 md:h-[480px] md:grid-cols-2 md:grid-rows-1 lg:h-auto lg:min-h-0 lg:flex-1 lg:grid-cols-1 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
+              <DayTaskPanel />
+              {memoSlot()}
+            </div>
+          ) : (
+            memoSlot("h-[520px] lg:h-auto lg:flex-1")
+          )}
+          {isDesktop && (
+            <div
+              className={cn(
+                "grid shrink-0 print:hidden transition-[grid-template-rows,opacity,margin] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                detailOpen ? "mt-5 grid-rows-[1fr] opacity-100" : "mt-0 grid-rows-[0fr] opacity-0",
+              )}
+              aria-hidden={!detailOpen}
+              inert={!detailOpen}
+              data-keep-selection
+            >
+              <div className="min-h-0 overflow-hidden">
+                <TaskDetailPanel variant="side" />
+              </div>
+            </div>
+          )}
+        </div>
       </main>
     </div>
 
