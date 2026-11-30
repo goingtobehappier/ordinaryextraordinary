@@ -232,8 +232,9 @@ function convert(rows) {
     const orig = splitTags(r.Tags);
     const text = `${title} ${orig.join(" ")}`;
     const ctx = isWork ? classify(WORK_RULES, WORK_FALLBACK, text) : classify(PERSONAL_RULES, PERSONAL_FALLBACK, text);
-    const head = kind === "routine" ? ["routine", ctx.tag] : [ctx.tag];
-    const tags = [...new Set([...head, ...orig])].slice(0, MAX_TAGS);
+    // '계약/법무' 같은 맥락은 태그 하나씩으로 나눠 저장 (계약, 법무)
+    const head = [...(kind === "routine" ? ["routine"] : []), ...ctx.tag.split("/")];
+    const tags = [...new Set([...head, ...orig])].slice(0, MAX_TAGS + 1);
 
     // 반복
     const rep = mapRepeat(r.Repeat, date, completed);
@@ -258,7 +259,7 @@ function convert(rows) {
     const created = toKST(r["Created Time"]);
     out.push({
       // 반복에서 생긴 항목(자기 자신 또는 같은 제목의 다른 행에 반복 규칙이 있음)은 미래 중복 검사에서 제외
-      source: { taskId: r.taskId, list: r["List Name"], kind, rule: ctx.rule, priority: r.Priority, recurring: Boolean(r.Repeat) || repeatedTitles.has(normTitle(title)) },
+      source: { taskId: r.taskId, list: r["List Name"], kind, context: ctx.tag, rule: ctx.rule, priority: r.Priority, recurring: Boolean(r.Repeat) || repeatedTitles.has(normTitle(title)) },
       todo: {
         id: randomUUID(),
         title,
@@ -292,7 +293,7 @@ function report(rows, { out, skipped }) {
   block("1차 태그", count(out, (x) => x.todo.category));
   for (const k of Object.keys(KIND_LABEL)) {
     const part = out.filter((x) => x.source.kind === k);
-    if (part.length) block(`2차 맥락 태그 — ${KIND_LABEL[k]}`, count(part, (x) => x.todo.tags[k === "routine" ? 1 : 0]));
+    if (part.length) block(`2차 맥락 태그 — ${KIND_LABEL[k]}`, count(part, (x) => x.source.context));
   }
   block("반복", count(out, (x) => x.todo.repeat));
   const done = out.filter((x) => x.todo.completed_dates.length).length;
