@@ -188,6 +188,7 @@ function listKind(name) {
 
 function convert(rows) {
   const byTaskId = new Map(rows.map((r) => [r.taskId, r]));
+  const repeatedTitles = new Set(rows.filter((r) => r.Repeat).map((r) => normTitle(r.Title)));
   const out = [];
   const skipped = [];
 
@@ -256,7 +257,8 @@ function convert(rows) {
 
     const created = toKST(r["Created Time"]);
     out.push({
-      source: { taskId: r.taskId, list: r["List Name"], kind, rule: ctx.rule, priority: r.Priority },
+      // 반복에서 생긴 항목(자기 자신 또는 같은 제목의 다른 행에 반복 규칙이 있음)은 미래 중복 검사에서 제외
+      source: { taskId: r.taskId, list: r["List Name"], kind, rule: ctx.rule, priority: r.Priority, recurring: Boolean(r.Repeat) || repeatedTitles.has(normTitle(title)) },
       todo: {
         id: randomUUID(),
         title,
@@ -299,6 +301,11 @@ function report(rows, { out, skipped }) {
   console.log(`  메모 ${out.filter((x) => x.detail?.memo).length}건 / 체크리스트 ${out.filter((x) => x.detail?.subtasks.length).length}건`);
   const dates = out.map((x) => x.todo.date).sort();
   console.log(`  날짜 범위 ${dates[0]} ~ ${dates.at(-1)}`);
+  const future = out.filter((x) => x.todo.date >= FUTURE_FROM);
+  const fmt = (arr) => arr.map((x) => `\n    - ${x.todo.date} ${x.todo.title}`).join("");
+  console.log(`\n  ${FUTURE_FROM.slice(0, 4)}년 이후 ${future.length}건`);
+  console.log(`   반복에서 생긴 항목 — 그대로 삽입:${fmt(future.filter((x) => x.source.recurring))}`);
+  console.log(`   단건 일정 — --apply 시 앱에 같은 제목이 있으면 제외:${fmt(future.filter((x) => !x.source.recurring))}`);
 }
 
 // ───────────────────────────── 삽입 ─────────────────────────────
@@ -332,6 +339,10 @@ async function fetchAll(query) {
 }
 
 const keyOf = (t) => `${t.title}\u0000${t.date}\u0000${(t.start_time ?? "").slice(0, 5)}`;
+/** 공백·대소문자 차이를 무시한 제목 비교용 */
+const normTitle = (s) => s.replace(/\s+/g, "").toLowerCase();
+/** 이 날짜 이후 단건 일정은 제목 기준으로 앱 기존 일정과 중복 검사 */
+const FUTURE_FROM = "2027-01-01";
 
 async function apply(items) {
   const { createClient } = await import("@supabase/supabase-js");
@@ -356,16 +367,22 @@ async function apply(items) {
   const existing = await fetchAll(() => db.from("todos").select("title, date, start_time").eq("user_id", userId).order("id"));
   const seen = new Map();
   for (const t of existing) seen.set(keyOf(t), (seen.get(keyOf(t)) ?? 0) + 1);
+  // FUTURE_FROM 이후 단건 일정: 앱에 시간·날짜를 달리 넣었을 수 있어 제목만 같아도 이미 있는 것으로 본다
+  const futureTitles = new Set(existing.filter((t) => t.date >= FUTURE_FROM).map((t) => normTitle(t.title)));
   const todo = [];
   let dup = 0;
+  const futureDup = [];
   for (const it of items) {
     const k = keyOf(it.todo);
     if (seen.get(k) > 0) {
       seen.set(k, seen.get(k) - 1);
       dup++;
+    } else if (it.todo.date >= FUTURE_FROM && !it.source.recurring && futureTitles.has(normTitle(it.todo.title))) {
+      futureDup.push(`${it.todo.date} ${it.todo.title}`);
     } else todo.push(it);
   }
   console.log(`\n  대상 계정 기존 todos ${existing.length}건 / 이미 있어 건너뜀 ${dup}건 / 새로 넣을 항목 ${todo.length}건`);
+  console.log(`  ${FUTURE_FROM.slice(0, 4)}년 이후 단건 일정 중 앱에 이미 있어 제외 ${futureDup.length}건${futureDup.length ? `\n    - ${futureDup.join("\n    - ")}` : ""}`);
 
   let inserted = 0;
   let details = 0;
