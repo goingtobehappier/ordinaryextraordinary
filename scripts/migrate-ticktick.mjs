@@ -433,7 +433,7 @@ async function apply(items) {
 // ───────────────────────────── main ─────────────────────────────
 const args = process.argv.slice(2);
 const outIdx = args.indexOf("--out");
-const file = args.find((a, i) => !a.startsWith("--") && i !== outIdx + 1);
+const file = args.find((a, i) => !a.startsWith("--") && (outIdx < 0 || i !== outIdx + 1));
 if (!file) {
   console.error("사용법: node scripts/migrate-ticktick.mjs <TickTick-backup.csv> [--apply] [--out preview.json]");
   process.exit(1);
