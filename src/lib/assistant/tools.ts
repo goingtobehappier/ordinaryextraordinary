@@ -2,7 +2,7 @@ import type { FunctionDeclaration } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeLabels } from "@/lib/categories";
 import { resolveTodoTags } from "@/lib/tagInference";
-import { DEFAULT_CATEGORY, DEFAULT_TAG, type Repeat } from "@/lib/types";
+import { DEFAULT_CATEGORY, DEFAULT_TAG, REPEATS, type Repeat } from "@/lib/types";
 
 /** O.E. Buddy 도구 실행 결과 — Gemini functionResponse.response로 그대로 전달됨 */
 export type ToolResult = Record<string, unknown>;
@@ -16,7 +16,6 @@ export type ToolContext = {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
-const REPEATS: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthly"];
 
 const SEARCH_LIMIT = 30;
 const CREATE_LIMIT = 20;

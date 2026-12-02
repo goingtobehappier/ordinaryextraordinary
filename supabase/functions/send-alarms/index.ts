@@ -35,7 +35,7 @@ const VIBRATE = [100, 50, 100, 50, 200];
 /** 기본 태그는 알림에서 생략 */
 const DEFAULT_TAG = "기타업무";
 
-type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
+type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "quarterly" | "yearly";
 type Todo = {
   id: string;
   user_id: string;
@@ -47,6 +47,8 @@ type Todo = {
   end_time: string | null;
   repeat: Repeat;
   completed_dates: string[];
+  /** '이번 일정만 변경'으로 분리된 회차 (018) */
+  skipped_dates: string[];
 };
 type Sub = { endpoint: string; user_id: string; p256dh: string; auth: string; tz: string };
 type Alarm = {
@@ -66,7 +68,7 @@ const env = (k: string) => {
 };
 
 // ───────────── 날짜 (app의 lib/date.ts와 같은 규칙, 시간대 영향 없도록 UTC 연산) ─────────────
-const REPEATS: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthly"];
+const REPEATS: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthly", "quarterly", "yearly"];
 const utc = (iso: string) => {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d));
@@ -79,16 +81,26 @@ const nextDay = (iso: string) => {
   return d.toISOString().slice(0, 10);
 };
 
+/** 매월·분기·매년: 시작일 기준 step개월마다 같은 일자 (없는 날짜는 말일) */
+function occursEveryMonths(anchor: string, iso: string, step: number): boolean {
+  const a = utc(anchor);
+  const d = utc(iso);
+  const diff = (d.getUTCFullYear() - a.getUTCFullYear()) * 12 + (d.getUTCMonth() - a.getUTCMonth());
+  if (diff < 0 || diff % step !== 0) return false;
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  return d.getUTCDate() === Math.min(a.getUTCDate(), lastDay);
+}
+
 function occursOn(t: Todo, iso: string): boolean {
   if (iso < t.date) return false;
   if (t.repeat === "none") return iso === t.date;
+  if (t.skipped_dates.includes(iso)) return false;
   if (t.repeat === "daily") return true;
   if (t.repeat === "weekdays") return weekdayIndex(iso) < 5;
   if (t.repeat === "weekly") return weekdayIndex(iso) === weekdayIndex(t.date);
-  const base = utc(t.date).getUTCDate();
-  const d = utc(iso);
-  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-  return d.getUTCDate() === Math.min(base, lastDay);
+  if (t.repeat === "quarterly") return occursEveryMonths(t.date, iso, 3);
+  if (t.repeat === "yearly") return occursEveryMonths(t.date, iso, 12);
+  return occursEveryMonths(t.date, iso, 1);
 }
 
 const toMin = (t: string | null) => {
@@ -133,6 +145,7 @@ function normalize(r: Record<string, unknown>): Todo {
     end_time: row.end_time ?? null,
     repeat: REPEATS.includes(row.repeat as Repeat) ? (row.repeat as Repeat) : "none",
     completed_dates: Array.isArray(row.completed_dates) ? row.completed_dates : [],
+    skipped_dates: Array.isArray(row.skipped_dates) ? row.skipped_dates : [],
   };
 }
 

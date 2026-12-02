@@ -5,10 +5,10 @@ import { Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateC
 import { createClient } from "@/lib/supabase/client";
 import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/todoDetails";
 import { DETAIL_REMOTE_EVENT, type RemoteDetail } from "@/hooks/useRealtimeSync";
-import { useCockpit } from "@/store/cockpit";
+import { isTodoDeleted, useCockpit } from "@/store/cockpit";
 import { useDebouncedCallback } from "@/hooks/useDebouncedCallback";
-import { formatLong, isCarryOver, isDoneOn, occurrenceDate, shortTime } from "@/lib/date";
-import { REPEAT_LABEL, type Repeat, type Subtask, type Todo } from "@/lib/types";
+import { formatLong, isCarryOver, isDoneOn, occurrenceDate, occursOn, shortTime } from "@/lib/date";
+import { REPEAT_LABEL, REPEATS, type Repeat, type Subtask, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
 import { formatCombo } from "@/hooks/useHotkeys";
@@ -30,8 +30,8 @@ export function TaskDetailPanel({ variant = "panel" }: { variant?: "panel" | "si
   return <DetailBody key={todo.id} todo={todo} variant={variant} />;
 }
 
-/** 데스크톱 우측 열 하단 패널 높이: 위쪽 메모가 충분히 남도록 화면 높이에 비례, 상·하한 고정 */
-const SIDE_HEIGHT = "h-[clamp(320px,50dvh,480px)]";
+/** 데스크톱 우측 열: 메모 작성 영역 자리를 그대로 채움 */
+const SIDE_HEIGHT = "min-h-0 flex-1";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -46,6 +46,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
   const selectTodo = useCockpit((s) => s.selectTodo);
   const updateTodo = useCockpit((s) => s.updateTodo);
   const moveTodoToDate = useCockpit((s) => s.moveTodoToDate);
+  const scheduleTodo = useCockpit((s) => s.scheduleTodo);
   const deleteTodo = useCockpit((s) => s.deleteTodo);
   const toggleDone = useCockpit((s) => s.toggleDone);
   const closeCombo = useCockpit((s) => s.shortcuts.closeDetail);
@@ -103,6 +104,8 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
   }, [todo.id, reloadKey, setError]);
 
   async function persist(next: Detail) {
+    // 이미 삭제한 과업: 늦게 도착한 저장(입력 대기분·언마운트 flush)은 조용히 버림
+    if (isTodoDeleted(todo.id)) return;
     if (inflight.current) {
       queued.current = next;
       return;
@@ -113,6 +116,12 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     while (current) {
       queued.current = null;
       const res = await saveTodoDetail(createClient(), todo.id, current, userId);
+      // 저장 도중 과업이 삭제됨(FK 23503 포함): 오류가 아니라 정상 삭제이므로 알리지 않음
+      if (!res.ok && (isTodoDeleted(todo.id) || res.error.code === "23503")) {
+        queued.current = null;
+        inflight.current = false;
+        return;
+      }
       if (!res.ok) {
         // 하위 작업은 서버 기준으로 롤백, 메모는 입력 중인 내용을 지키고 재시도 버튼 제공
         queued.current = null;
@@ -220,7 +229,11 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     }
     // 오늘 목록에 함께 보이던 지난 미완료 항목에 시간을 지정하면 오늘 날짜로 이동
     if (v && isCarryOver(todo, selectedDate)) void moveTodoToDate(todo, selectedDate, { [field]: v });
-    else void updateTodo(todo.id, { [field]: v });
+    else {
+      // 반복 일정은 범위 선택(이번 일정만 / 모든 반복 일정). 입력칸은 선택 결과가 반영될 때까지 원래 값으로
+      if (todo.repeat !== "none") input.value = shortTime(todo[field]);
+      void scheduleTodo(todo, occursOn(todo, selectedDate) ? selectedDate : todo.date, { [field]: v });
+    }
   }
 
   // 단일 일정은 원래 날짜 기준으로 완료 표시·기록
@@ -335,6 +348,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
             <label className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5">
               <Clock className="size-3" />
               <input
+                key={`start-${todo.start_time}`}
                 type="time"
                 defaultValue={shortTime(todo.start_time)}
                 onBlur={(e) => commitTime("start_time", e.currentTarget)}
@@ -343,6 +357,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
               />
               –
               <input
+                key={`end-${todo.end_time}`}
                 type="time"
                 defaultValue={shortTime(todo.end_time)}
                 onBlur={(e) => commitTime("end_time", e.currentTarget)}
@@ -358,7 +373,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
                 className="bg-transparent outline-none"
                 aria-label="반복"
               >
-                {(Object.keys(REPEAT_LABEL) as Repeat[]).map((r) => (
+                {REPEATS.map((r) => (
                   <option key={r} value={r}>
                     {REPEAT_LABEL[r]}
                   </option>

@@ -35,6 +35,7 @@ import { useLunch } from "@/store/lunch";
 import { useAllDay } from "@/store/allDay";
 import { useCategories } from "@/store/categories";
 import { CategoryEditor } from "./CategoryEditor";
+import { RepeatScopeDialog } from "./RepeatScopeDialog";
 import { FloatingAssistant, useAssistantHotkey } from "./FloatingAssistant";
 
 const noopSubscribe = () => () => {};
@@ -219,7 +220,11 @@ function CockpitApp({ user }: { user: CockpitUser }) {
     const s = useCockpit.getState;
     const actions: Record<ShortcutAction, () => void> = {
       newTodo: () => focusById(NEW_TODO_INPUT_ID),
-      focusNote: () => window.dispatchEvent(new Event(FOCUS_NOTE_EVENT)),
+      focusNote: () => {
+        // 데스크톱에서는 상세 패널이 메모 자리를 쓰므로 먼저 닫고, 메모가 다시 보인 뒤 포커스
+        if (isDesktop && s().selectedTodoId) s().selectTodo(null);
+        requestAnimationFrame(() => window.dispatchEvent(new Event(FOCUS_NOTE_EVENT)));
+      },
       focusSearch: () => focusById(SEARCH_INPUT_ID),
       prevDay: () => s().shiftDate(-1),
       nextDay: () => s().shiftDate(1),
@@ -234,7 +239,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
     return Object.fromEntries(
       (Object.keys(actions) as ShortcutAction[]).map((a) => [shortcuts[a], actions[a]]),
     );
-  }, [shortcuts]);
+  }, [shortcuts, isDesktop]);
 
   // 단축키 설정 중에는 녹화 입력과 충돌하지 않도록 비활성화
   // O.E. Buddy: A = 열기/닫기, Esc = 닫기 (PC). 선택 해제 Esc보다 먼저 등록해 우선 처리
@@ -245,14 +250,32 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   useRealtimeSync(user.id);
 
   const detailOpen = !!selectedTodoId && !isFullView(view);
+  /** 데스크톱: 상세 패널이 메모 작성 영역 자리를 같은 크기로 대신 씀 */
+  const sideDetail = isDesktop && detailOpen;
 
-  /** 우측 메모 패널 자리: PC에서 O.E. Buddy를 열면 같은 위치·크기로 대화창과 교체 (메모는 숨기기만 해 입력 중 내용 보존) */
+  /**
+   * 우측 메모 패널 자리: PC에서 O.E. Buddy를 열면 같은 위치·크기로 대화창과 교체,
+   * 과업을 선택하면 상세 패널로 교체 (메모·대화는 숨기기만 해 입력 중 내용 보존)
+   */
   const memoSlot = (className?: string) => (
-    <div data-tour="memo" className={cn("flex min-h-0 min-w-0", className)}>
+    <div data-tour="memo" className={cn("flex min-h-0 min-w-0", className, sideDetail && "hidden")}>
       <DailyNote userId={user.id} className={cn("w-full flex-1", assistantOpen && "hidden")} />
       {assistantOpen && <AssistantChat variant="panel" className="w-full flex-1" />}
     </div>
   );
+
+  /** 데스크톱 상세 패널: 선택 해제(바깥 클릭·같은 항목 재클릭·Esc·닫기)하면 숨고 메모가 돌아옴 */
+  const detailSlot = (className?: string) =>
+    isDesktop && (
+      <div
+        className={cn("flex min-h-0 min-w-0 flex-col print:hidden", className, !sideDetail && "hidden")}
+        aria-hidden={!sideDetail}
+        inert={!sideDetail}
+        data-keep-selection
+      >
+        <TaskDetailPanel variant="side" />
+      </div>
+    );
 
   return (
     <>
@@ -304,24 +327,13 @@ function CockpitApp({ user }: { user: CockpitUser }) {
             <div className="grid h-[900px] min-w-0 grid-rows-2 gap-3 sm:gap-4 md:h-[480px] md:grid-cols-2 md:grid-rows-1 lg:h-auto lg:min-h-0 lg:flex-1 lg:grid-cols-1 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
               <DayTaskPanel />
               {memoSlot()}
+              {detailSlot()}
             </div>
           ) : (
-            memoSlot("h-[520px] lg:h-auto lg:flex-1")
-          )}
-          {isDesktop && (
-            <div
-              className={cn(
-                "grid shrink-0 print:hidden transition-[grid-template-rows,opacity,margin] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
-                detailOpen ? "mt-5 grid-rows-[1fr] opacity-100" : "mt-0 grid-rows-[0fr] opacity-0",
-              )}
-              aria-hidden={!detailOpen}
-              inert={!detailOpen}
-              data-keep-selection
-            >
-              <div className="min-h-0 overflow-hidden">
-                <TaskDetailPanel variant="side" />
-              </div>
-            </div>
+            <>
+              {memoSlot("h-[520px] lg:h-auto lg:flex-1")}
+              {detailSlot("flex-1")}
+            </>
           )}
         </div>
       </main>
@@ -332,6 +344,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       {shortcutsOpen && <ShortcutSettings />}
       {calendarOpen && <CalendarSyncModal />}
       {categoryEditorOpen && <CategoryEditor />}
+      <RepeatScopeDialog />
       <TaskReminders userId={user.id} />
       <FloatingAssistant />
       <OnboardingTour userId={user.id} />

@@ -18,9 +18,11 @@ create table if not exists public.todos (
   tags            text[] not null default array['기타업무']
                   check (cardinality(tags) > 0 and not ('' = any(tags))),
   repeat          text not null default 'none'
-                  check (repeat in ('none', 'daily', 'weekdays', 'weekly', 'monthly')),
+                  check (repeat in ('none', 'daily', 'weekdays', 'weekly', 'monthly', 'quarterly', 'yearly')),
   -- 완료된 발생일 목록 (반복 일정은 날짜별로 완료 처리)
   completed_dates date[] not null default '{}',
+  -- 반복에서 제외한 회차 ('이번 일정만 변경'으로 단일 일정으로 분리된 날짜)
+  skipped_dates   date[] not null default '{}',
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   constraint todos_time_order check (start_time is null or end_time is null or start_time < end_time)

@@ -1,4 +1,4 @@
-export type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
+export type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "quarterly" | "yearly";
 
 /**
  * 1차 태그 (필수, 단일 선택). 항상 6개 슬롯 고정.
@@ -49,6 +49,8 @@ export type Todo = {
   tags: string[];
   repeat: Repeat;
   completed_dates: string[];
+  /** 반복 일정에서 제외한 회차 (이번 일정만 변경 → 단일 일정으로 분리된 날짜). 018 마이그레이션 */
+  skipped_dates: string[];
   created_at: string;
   updated_at: string;
   // 세컨드 브레인 (016_second_brain_columns)
@@ -59,7 +61,7 @@ export type Todo = {
 
 export const DEFAULT_TAG = "기타업무";
 
-const REPEATS: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthly"];
+export const REPEATS: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthly", "quarterly", "yearly"];
 
 /** DB 행을 앱 형태로 정규화 (컬럼 누락·null이어도 안전하게) */
 export function normalizeTodo(row: Record<string, unknown>): Todo {
@@ -72,6 +74,7 @@ export function normalizeTodo(row: Record<string, unknown>): Todo {
     tags: Array.isArray(r.tags) && r.tags.length ? r.tags : [DEFAULT_TAG],
     repeat: REPEATS.includes(r.repeat as Repeat) ? (r.repeat as Repeat) : "none",
     completed_dates: Array.isArray(r.completed_dates) ? r.completed_dates : [],
+    skipped_dates: Array.isArray(r.skipped_dates) ? r.skipped_dates : [],
   };
 }
 
@@ -106,4 +109,6 @@ export const REPEAT_LABEL: Record<Repeat, string> = {
   weekdays: "평일",
   weekly: "매주",
   monthly: "매월",
+  quarterly: "분기(3개월)",
+  yearly: "매년",
 };

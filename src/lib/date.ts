@@ -68,21 +68,39 @@ export function shortTime(t: string | null): string {
   return t ? t.slice(0, 5) : "";
 }
 
-/** 반복 규칙을 고려해 todo가 특정 날짜에 발생하는지 */
-export function occursOn(todo: Pick<Todo, "date" | "repeat">, iso: string): boolean {
+/**
+ * 월 단위 반복(매월·분기·매년) 발생 여부. 항상 시작일(anchor)에서 직접 계산하므로
+ * 말일 보정이 누적되지 않음 (1/31 → 4/30 → 7/31, 2/29 → 2/28 → 다음 윤년 2/29)
+ */
+function occursEveryMonths(anchor: string, iso: string, step: number): boolean {
+  const a = parseISODate(anchor);
+  const d = parseISODate(iso);
+  const diff = (d.getFullYear() - a.getFullYear()) * 12 + (d.getMonth() - a.getMonth());
+  if (diff < 0 || diff % step !== 0) return false;
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  return d.getDate() === Math.min(a.getDate(), lastDay);
+}
+
+/** 반복 규칙을 고려해 todo가 특정 날짜에 발생하는지 (제외한 회차 skipped_dates는 발생하지 않음) */
+export function occursOn(todo: Pick<Todo, "date" | "repeat"> & { skipped_dates?: string[] }, iso: string): boolean {
   if (iso < todo.date) return false;
   const repeat: Repeat = todo.repeat;
   if (repeat === "none") return iso === todo.date;
+  if (todo.skipped_dates?.includes(iso)) return false;
   if (repeat === "daily") return true;
   // 평일 반복: 토·일요일과 공휴일·대체공휴일에는 발생하지 않음
   // (사용자가 직접 고른 시작일은 휴무일이어도 그대로 표시)
   if (repeat === "weekdays") return iso === todo.date || !isOffDay(iso);
   if (repeat === "weekly") return weekdayIndex(iso) === weekdayIndex(todo.date);
-  // monthly: 같은 일자. 해당 월에 그 일자가 없으면 말일에 발생
-  const base = parseISODate(todo.date).getDate();
-  const d = parseISODate(iso);
-  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  return d.getDate() === Math.min(base, lastDay);
+  // 매월·분기·매년: 같은 일자. 해당 월에 그 일자가 없으면 말일에 발생
+  if (repeat === "quarterly") return occursEveryMonths(todo.date, iso, 3);
+  if (repeat === "yearly") return occursEveryMonths(todo.date, iso, 12);
+  return occursEveryMonths(todo.date, iso, 1);
+}
+
+/** 두 날짜 사이 일수 (b - a) */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((parseISODate(b).getTime() - parseISODate(a).getTime()) / 86_400_000);
 }
 
 export function isDoneOn(todo: Pick<Todo, "completed_dates">, iso: string): boolean {

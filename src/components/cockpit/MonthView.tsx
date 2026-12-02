@@ -20,6 +20,7 @@ import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
 import { getKoreanHoliday } from "@/lib/holidays";
 import { HolidayBadge } from "./HolidayBadge";
+import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
 import { useDropToDate } from "./WeekBar";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
@@ -41,8 +42,10 @@ export function MonthView() {
   const selectedDate = useCockpit((s) => s.selectedDate);
   const setSelectedDate = useCockpit((s) => s.setSelectedDate);
   const selectTodo = useCockpit((s) => s.selectTodo);
+  const selectedTodoId = useCockpit((s) => s.selectedTodoId);
   const setView = useCockpit((s) => s.setView);
   const todos = useCockpit((s) => s.todos);
+  const hideCompleted = useCockpit((s) => s.hideCompleted);
   const loading = useCockpit((s) => s.loading);
   const dropToDate = useDropToDate();
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -79,6 +82,7 @@ export function MonthView() {
         {/* 1차 태그 필터 (토글 · 다중 선택). 좁은 화면에서는 가로 스크롤 */}
         <CategoryFilterChips value={filter} onToggle={toggleFilter} onClear={clearFilter} />
         {loading && <Loader2 className="size-4 shrink-0 animate-spin text-ink-2" />}
+        <HideCompletedToggle className="ml-auto 2xl:ml-0" />
         <span className="ml-auto hidden min-w-0 truncate text-xs text-ink-2 2xl:block" title="클릭: 날짜 선택 · 더블클릭: 일간 보기 · 할 일을 다른 날짜로 끌어 옮기기">
           클릭: 날짜 선택 · 더블클릭: 일간 보기 · 할 일을 다른 날짜로 끌어 옮기기
         </span>
@@ -94,9 +98,11 @@ export function MonthView() {
 
       <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 gap-1 p-1.5 sm:gap-1.5 sm:p-3">
         {days.map((iso, i) => {
-          const items = todos
-            .filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)))
-            .sort((a, b) => (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999));
+          const dayItems = todos.filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)));
+          // 완료 숨김(기본): 좁은 칸에는 남은 일만. 마감 표시는 원래도 미완료 기준
+          const items = (hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems).sort(
+            (a, b) => (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999),
+          );
           const inMonth = parseISODate(iso).getMonth() === month;
           const selected = iso === selectedDate;
           const holiday = getKoreanHoliday(iso);
@@ -184,10 +190,15 @@ export function MonthView() {
                 {items.slice(0, MAX_ITEMS).map((t) => (
                   <li
                     key={t.id}
-                    draggable={t.repeat === "none"}
-                    onDragStart={(e) => startTodoDrag(e, t)}
+                    draggable
+                    onDragStart={(e) => startTodoDrag(e, t, iso)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      // 선택된 일정을 다시 클릭하면 선택 해제(상세 닫힘)
+                      if (iso === selectedDate && selectedTodoId === t.id) {
+                        selectTodo(null);
+                        return;
+                      }
                       setSelectedDate(iso);
                       selectTodo(t.id);
                     }}

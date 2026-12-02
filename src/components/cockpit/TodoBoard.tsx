@@ -25,14 +25,13 @@ import {
   occurrenceDate,
   occursOn,
   shortMonthDay,
-  shortTime,
   timeToMinutes,
   todayISO,
-  endTimeLabel,
 } from "@/lib/date";
 import { startTodoDrag } from "@/lib/dnd";
 import {
   REPEAT_LABEL,
+  REPEATS,
   type Category,
   type Repeat,
   type Todo,
@@ -129,8 +128,9 @@ export function TodoBoard() {
       t.title.toLowerCase().includes(q) ||
       t.category.includes(q) ||
       t.tags.some((tag) => tag.toLowerCase().includes(q)));
-  const visibleCarry = carryOver.filter(matches);
   const visible = dayTodos.filter(matches);
+  // 같은 id가 두 번 보이지 않도록 (이동 중 낙관적 상태에서 이월 목록과 겹치는 순간 방지)
+  const visibleCarry = carryOver.filter((t) => matches(t) && !visible.some((v) => v.id === t.id));
   // 목록(시간 미지정 영역 포함)에만 이월 항목을 뒤에 붙임. 타임블록에는 visible만 전달
   const listTodos = visibleCarry.length ? [...visible, ...visibleCarry] : visible;
 
@@ -252,7 +252,6 @@ export function TodoBoard() {
           <UntimedStrip todos={[...visible.filter((t) => !t.start_time), ...visibleCarry]} date={selectedDate} />
           <TimeBlocks
             todos={visible}
-            occupied={dayTodos}
             date={selectedDate}
             showCheck
             className="flex-1"
@@ -265,7 +264,6 @@ export function TodoBoard() {
           <TodoList todos={listTodos} date={selectedDate} emptyFiltered={dayTodos.length + carryOver.length > 0} />
           <TimeBlocks
             todos={visible}
-            occupied={dayTodos}
             date={selectedDate}
             onPickSlot={(start) => setPrefillStart({ start, nonce: Date.now() })}
           />
@@ -545,7 +543,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
         className="h-9 shrink-0 rounded-md border border-black/5 bg-white/60 px-2 text-sm outline-none focus:ring-2 focus:ring-apple-blue/40"
         aria-label="반복 (선택)"
       >
-        {(Object.keys(REPEAT_LABEL) as Repeat[]).map((r) => (
+        {REPEATS.map((r) => (
           <option key={r} value={r}>
             {REPEAT_LABEL[r]}
           </option>
@@ -591,20 +589,27 @@ export function TodoList({
 
   return (
     <>
-    <ul className={cn("min-h-0 min-w-0 space-y-1.5 overflow-y-auto px-2 py-3 sm:px-4 scroll-thin", compact ? "px-2 sm:px-3" : "border-b border-black/5 md:border-b-0 md:border-r", className)}>
+    <ul className={cn("min-h-0 min-w-0 space-y-0.5 overflow-y-auto px-2 py-2 sm:px-3 scroll-thin", compact ? "px-2 sm:px-3" : "border-b border-black/5 md:border-b-0 md:border-r", className)}>
       {todos.map((t) => {
         // 단일 일정은 원래 날짜에 완료 기록 (지난 미완료 항목도 원래 날짜의 완료로 남음)
         const doneDate = occurrenceDate(t, date);
         const done = isDoneOn(t, doneDate);
         const carried = isCarryOver(t, date);
         const selected = t.id === selectedTodoId;
+        const untimed = !t.start_time;
+        const hint = untimed
+          ? "시간 미지정 · 타임블록으로 끌어다 놓기"
+          : compact
+            ? "달력의 다른 날짜로 끌어다 놓을 수 있어요"
+            : "타임블록이나 다른 날짜로 끌어다 놓을 수 있어요";
         return (
           <li key={t.id}>
             <div
               role="button"
               tabIndex={0}
               draggable
-              onDragStart={(e) => startTodoDrag(e, t)}
+              onDragStart={(e) => startTodoDrag(e, t, date)}
+              data-untimed={untimed || undefined}
               onClick={() => selectTodo(selected ? null : t.id)}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget) return;
@@ -617,16 +622,18 @@ export function TodoList({
                   setPendingDelete(t);
                 }
               }}
-              title={compact ? "달력의 다른 날짜로 끌어다 놓을 수 있어요" : "타임블록이나 다른 날짜로 끌어다 놓을 수 있어요"}
+              title={hint}
               className={cn(
-                "group flex min-w-0 cursor-pointer items-center gap-2 rounded-md border py-2.5 pl-1 pr-2 outline-none sm:gap-2.5 sm:pl-1.5 sm:pr-3",
+                // 1줄 컴팩트 카드. 좌측 3px 테두리: 시간 미지정 = 주황, 시간 배정 = 투명
+                "group flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md border border-l-[3px] py-1 pl-0.5 pr-1.5 outline-none sm:gap-2 sm:pr-2",
                 "transition-[background-color,border-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-apple-blue/40",
                 selected
                   ? "border-apple-blue/30 bg-apple-blue/[0.07] shadow-sm"
                   : "border-transparent hover:bg-white/70",
+                untimed ? "border-l-[#ff9500]" : "border-l-transparent",
               )}
             >
-              <GripVertical className="size-4 shrink-0 cursor-grab text-ink-2/30 group-hover:text-ink-2/70" />
+              <GripVertical className="size-3.5 shrink-0 cursor-grab text-ink-2/30 group-hover:text-ink-2/70" />
               <button
                 type="button"
                 onClick={(e) => {
@@ -635,49 +642,27 @@ export function TodoList({
                 }}
                 aria-label={done ? "완료 취소" : "완료"}
                 className={cn(
-                  "flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color,transform] duration-150 active:scale-90",
+                  "flex size-5 shrink-0 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color,transform] duration-150 active:scale-90",
                   done ? "border-apple-mint bg-apple-mint" : "border-black/20 hover:border-apple-mint",
                 )}
               >
-                <Check className={cn("size-3.5 text-white transition-opacity", done ? "opacity-100" : "opacity-0")} strokeWidth={3} />
+                <Check className={cn("size-3 text-white transition-opacity", done ? "opacity-100" : "opacity-0")} strokeWidth={3} />
               </button>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <CategoryBadge category={t.category} />
-                  <span title={t.title} className={cn("min-w-0 truncate text-[14px] font-medium transition-colors", done && "text-ink-2 line-through")}>
-                    {t.title}
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <CategoryBadge category={t.category} />
+                <span title={t.title} className={cn("min-w-0 truncate text-[14px] font-medium transition-colors", done && "text-ink-2 line-through")}>
+                  {t.title}
+                </span>
+                {untimed && <span className="sr-only">시간 미지정</span>}
+                {/* 지난 미완료: 원래 예정일 뱃지 */}
+                {carried && <CarryOverBadge date={t.date} />}
+                {t.repeat !== "none" && (
+                  <span title={`${REPEAT_LABEL[t.repeat]} 반복`} className="flex shrink-0 items-center text-apple-blue">
+                    <RepeatIcon className="size-3" aria-hidden />
+                    <span className="sr-only">{REPEAT_LABEL[t.repeat]} 반복</span>
                   </span>
-                </div>
-                <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-ink-2">
-                  {carried ? (
-                    // 지난 미완료: 원래 예정일 뱃지만 (과거 시각은 오늘 타임블록과 무관하므로 표시하지 않음)
-                    <>
-                      <CarryOverBadge date={t.date} />
-                      <span className="min-w-0 truncate">
-                        지난 미완료
-                        {!compact && <span className="hidden xl:inline"> · 타임블록으로 끌어다 놓으면 오늘로 이동</span>}
-                      </span>
-                    </>
-                  ) : t.start_time ? (
-                    <span className="flex shrink-0 items-center gap-1 whitespace-nowrap font-medium tabular-nums text-ink">
-                      <Clock className="size-3 shrink-0" />
-                      {shortTime(t.start_time)}
-                      {t.end_time && `–${endTimeLabel(t.end_time)}`}
-                    </span>
-                  ) : (
-                    <span className="min-w-0 truncate">
-                      시간 미지정
-                      {!compact && <span className="hidden xl:inline"> · 타임블록으로 끌어다 놓기</span>}
-                    </span>
-                  )}
-                  {t.repeat !== "none" && (
-                    <span className="flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md bg-apple-blue/10 px-1.5 py-px text-[10px] font-medium text-apple-blue">
-                      <RepeatIcon className="size-2.5" />
-                      {REPEAT_LABEL[t.repeat]}
-                    </span>
-                  )}
-                </div>
+                )}
               </div>
 
               {/* 태그: 모바일 숨김 · 좁은 폭에선 1개 · 넓은 화면에서 최대 3개 */}
@@ -696,7 +681,7 @@ export function TodoList({
                 aria-label={`${t.title} 과업 삭제`}
                 title="과업 삭제 (Delete)"
                 className={cn(
-                  "-mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-ink-2/60 outline-none",
+                  "-mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-ink-2/60 outline-none",
                   "opacity-0 transition-[opacity,background-color,color] duration-150 group-hover:opacity-100 group-focus-within:opacity-100",
                   // 터치 기기(hover 없음)에서는 항상 노출
                   "[@media(hover:none)]:opacity-100",
@@ -704,7 +689,7 @@ export function TodoList({
                   selected && "opacity-100",
                 )}
               >
-                <Trash2 className="size-4" />
+                <Trash2 className="size-3.5" />
               </button>
             </div>
           </li>

@@ -3,8 +3,9 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { createClient } from "@/lib/supabase/client";
-import { addDays, addMonths, isDoneOn, isOverdue, todayISO } from "@/lib/date";
+import { addDays, addMonths, daysBetween, isDoneOn, isOverdue, occursOn, todayISO } from "@/lib/date";
 import { fetchAllPages } from "@/lib/fetchAll";
+import { loadTodoDetail, saveTodoDetail } from "@/lib/todoDetails";
 import {
   DEFAULT_TAG,
   normalizeTodo,
@@ -121,11 +122,43 @@ export type TodoPatch = Partial<
     | "tags"
     | "repeat"
     | "completed_dates"
+    | "skipped_dates"
     | "ai_tags"
     | "used_tools"
     | "retrospective_memo"
   >
 >;
+
+/** 일정 이동·시간 변경 (지정한 값만 바뀜) */
+export type ScheduleChange = { date?: string; start_time?: string | null; end_time?: string | null };
+/** 반복 일정 변경 범위: 이번 회차만 / 모든 반복 일정 */
+export type RepeatScope = "this" | "all";
+/** 반복 일정 변경 범위 선택 대기 중인 요청 */
+export type RepeatPrompt = { todo: Todo; occDate: string; change: ScheduleChange };
+
+/** 날짜를 옮길 때 완료·제외 기록도 같은 일수만큼 함께 옮기는 반복 (회차 날짜가 시작일 기준으로 정해지는 규칙) */
+const SHIFT_HISTORY_REPEATS: Repeat[] = ["weekly", "monthly", "quarterly", "yearly"];
+
+/** DB에 저장된 적 없는 임시 id (uuid가 아님) → 서버 요청 없이 로컬에서만 처리 */
+const isPersistedId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+/** 스키마가 앱보다 오래돼 실패한 경우 실행할 마이그레이션 안내 */
+function describeTodoError(e: { code?: string; message: string }): string {
+  if (e.code === "23514" && /repeat/i.test(e.message)) {
+    return "DB가 분기·매년 반복을 아직 허용하지 않습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
+  }
+  if ((e.code === "PGRST204" || e.code === "42703") && /skipped_dates/.test(e.message)) {
+    return "'이번 일정만 변경'에 필요한 컬럼이 없습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
+  }
+  return e.message;
+}
+
+/**
+ * 이 기기에서 삭제한 할 일 id. 상세 패널의 늦은 메모 저장(언마운트 flush 등)이
+ * 이미 지운 과업에 저장을 시도해 '저장 실패' 알림을 띄우지 않도록 확인용으로 씀
+ */
+const deletedIds = new Set<string>();
+export const isTodoDeleted = (id: string) => deletedIds.has(id);
 
 type CockpitState = {
   /** 로그인 사용자 id — 모든 조회/저장에 user_id로 명시 (RLS와 이중 보호) */
@@ -148,6 +181,10 @@ type CockpitState = {
   searchQuery: string;
   shortcuts: Record<ShortcutAction, string>;
   shortcutsOpen: boolean;
+  /** 주간·월간 달력 칸에서 완료 항목 숨김 (기본 켜짐) */
+  hideCompleted: boolean;
+  /** 반복 일정 이동 시 범위 선택 대기 (RepeatScopeDialog가 표시) */
+  repeatPrompt: RepeatPrompt | null;
 
   todos: Todo[];
   overdue: Todo[];
@@ -189,15 +226,26 @@ type CockpitState = {
   resetShortcuts: () => void;
   setShortcutsOpen: (open: boolean) => void;
   setError: (msg: string | null) => void;
+  setHideCompleted: (hide: boolean) => void;
 
   loadRange: (start: string, end: string, force?: boolean) => Promise<void>;
   loadOverdue: () => Promise<void>;
   loadAllTags: () => Promise<void>;
   addTodo: (input: NewTodoInput) => Promise<Todo | null>;
-  updateTodo: (id: string, patch: TodoPatch) => Promise<void>;
+  /** 낙관적 반영 후 저장. 실패하면 해당 항목만 되돌리고 false */
+  updateTodo: (id: string, patch: TodoPatch) => Promise<boolean>;
   /** extra: 날짜와 함께 바꿀 값 (예: 타임블록에 놓을 때 시작·종료 시각) */
   moveTodoToDate: (todo: Todo, date: string, extra?: TodoPatch) => Promise<void>;
   deleteTodo: (id: string) => Promise<void>;
+  /**
+   * 일정 날짜·시간 변경의 단일 진입점 (타임블록 드래그·리사이즈, 목록/달력 드롭, 상세 패널 시간 수정).
+   * 단일 일정은 기존 id의 행만 UPDATE (복제 없음), 반복 일정은 범위 선택 창을 띄움.
+   * occDate: 변경을 시작한 회차 날짜
+   */
+  scheduleTodo: (todo: Todo, occDate: string, change: ScheduleChange) => Promise<void>;
+  /** 범위 선택 창의 결과 처리 (null = 취소: 아무것도 바꾸지 않음) */
+  resolveRepeatPrompt: (scope: RepeatScope | null) => Promise<void>;
+  rescheduleRepeat: (todo: Todo, occDate: string, change: ScheduleChange, scope: RepeatScope) => Promise<void>;
   toggleDone: (todo: Todo, date: string) => Promise<void>;
   clearError: () => void;
 
@@ -304,6 +352,8 @@ export const useCockpit = create<CockpitState>()(
       searchQuery: "",
       shortcuts: DEFAULT_SHORTCUTS,
       shortcutsOpen: false,
+      hideCompleted: true,
+      repeatPrompt: null,
 
       todos: [],
       overdue: [],
@@ -372,6 +422,7 @@ export const useCockpit = create<CockpitState>()(
       resetShortcuts: () => set({ shortcuts: DEFAULT_SHORTCUTS }),
       setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
       setError: (msg) => set({ error: msg }),
+      setHideCompleted: (hide) => set({ hideCompleted: hide }),
 
       loadRange: async (start, end, force = false) => {
         const userId = uid();
@@ -497,7 +548,8 @@ export const useCockpit = create<CockpitState>()(
       updateTodo: async (id, rawPatch) => {
         const patch = rawPatch.tags ? { ...rawPatch, tags: requireTags(rawPatch.tags) } : rawPatch;
         const prev = get().todos;
-        const prevOverdue = get().overdue;
+        const prevTodo = prev.find((t) => t.id === id);
+        const prevOver = get().overdue.find((t) => t.id === id);
         const apply = (t: Todo) => (t.id === id ? { ...t, ...patch } : t);
         // 이 할 일에 새로 등록된 태그만 최근 사용으로 올림
         const before = prev.find((t) => t.id === id)?.tags ?? [];
@@ -509,11 +561,26 @@ export const useCockpit = create<CockpitState>()(
           allTags: patch.tags ? mergeTags(s.allTags, patch.tags) : s.allTags,
           recentTags: bumpRecent(s.recentTags, newlyAdded),
         }));
+        // 아직 서버에 없는 임시 항목은 로컬 반영만
+        if (!isPersistedId(id)) return true;
         beginWrite(id);
         const { error } = await supabase().from("todos").update(patch).eq("id", id).eq("user_id", uid() ?? "");
         endWrite(id);
-        if (error) set({ todos: prev, overdue: prevOverdue, error: error.message });
-        else set((s) => ({ rev: s.rev + 1 }));
+        if (error) {
+          // 이 항목만 저장 전 상태로 되돌림 (그 사이 바뀐 다른 항목은 유지)
+          set((s) => {
+            const todos = prevTodo ? s.todos.map((t) => (t.id === id ? prevTodo : t)) : s.todos;
+            const overdue = [...s.overdue.filter((t) => t.id !== id), ...(prevOver ? [prevOver] : [])];
+            return {
+              todos,
+              overdue: recomputeOverdue(overdue, todos),
+              error: `저장하지 못해 원래대로 되돌렸습니다: ${describeTodoError(error)}`,
+            };
+          });
+          return false;
+        }
+        set((s) => ({ rev: s.rev + 1 }));
+        return true;
       },
 
       moveTodoToDate: async (todo, date, extra) => {
@@ -536,25 +603,155 @@ export const useCockpit = create<CockpitState>()(
       },
 
       deleteTodo: async (id) => {
-        const prev = get().todos;
-        const prevOverdue = get().overdue;
-        set({
-          todos: prev.filter((t) => t.id !== id),
-          overdue: prevOverdue.filter((t) => t.id !== id),
-          selectedTodoId: get().selectedTodoId === id ? null : get().selectedTodoId,
-        });
+        const prevTodo = get().todos.find((t) => t.id === id);
+        const prevOver = get().overdue.find((t) => t.id === id);
+        // 목록·타임블록(같은 todos에서 파생)·이동 필요 목록·선택 상태를 한 번에 제거
+        deletedIds.add(id);
+        set((s) => ({
+          todos: s.todos.filter((t) => t.id !== id),
+          overdue: s.overdue.filter((t) => t.id !== id),
+          selectedTodoId: s.selectedTodoId === id ? null : s.selectedTodoId,
+          repeatPrompt: s.repeatPrompt?.todo.id === id ? null : s.repeatPrompt,
+        }));
+        // 서버에 저장된 적 없는 임시 id: 로컬 제거로 끝 (요청·오류 없음)
+        if (!isPersistedId(id)) {
+          set((s) => ({ rev: s.rev + 1 }));
+          return;
+        }
+
+        const userId = uid() ?? "";
+        const sb = supabase();
+        const removeTodo = () => sb.from("todos").delete().eq("id", id).eq("user_id", userId).select("id");
         beginWrite(id);
-        const { data, error } = await supabase()
-          .from("todos")
-          .delete()
-          .eq("id", id)
-          .eq("user_id", uid() ?? "")
-          .select("id");
+        let res = await removeTodo();
+        // 레거시 DB: todo_details FK에 on delete cascade가 없으면 세부 메모 때문에 막힘 → 메모를 먼저 지우고 재시도
+        if (res.error?.code === "23503") {
+          await sb.from("todo_details").delete().eq("todo_id", id);
+          res = await removeTodo();
+        }
+        let gone = !res.error && !!res.data?.length;
+        // 0건 삭제: RLS 거부이거나 이미 지워진 항목(다른 기기·Realtime). 실제로 남아 있는지 확인
+        if (!res.error && !gone) {
+          const check = await sb.from("todos").select("id").eq("id", id).maybeSingle();
+          gone = !check.error && !check.data;
+        }
         endWrite(id);
-        // RLS로 걸러지면 오류 없이 0건 삭제되므로, 실제 삭제 건수까지 확인
-        if (error || !data?.length) {
-          set({ todos: prev, overdue: prevOverdue, error: error?.message ?? "과업을 삭제하지 못했습니다. 다시 시도해 주세요." });
-        } else set((s) => ({ rev: s.rev + 1 }));
+
+        if (gone) {
+          set((s) => ({ rev: s.rev + 1 }));
+          return;
+        }
+        deletedIds.delete(id);
+        set((s) => {
+          const todos =
+            prevTodo && !s.todos.some((t) => t.id === id) ? [...s.todos, prevTodo].sort(byStartThenCreated) : s.todos;
+          return {
+            todos,
+            overdue: recomputeOverdue([...s.overdue, ...(prevOver ? [prevOver] : [])], todos),
+            error: `과업을 삭제하지 못했습니다: ${res.error ? describeTodoError(res.error) : "권한을 확인해 주세요."}`,
+          };
+        });
+      },
+
+      scheduleTodo: async (todo, occDate, change) => {
+        const startChanged = change.start_time !== undefined && change.start_time !== todo.start_time;
+        const endChanged = change.end_time !== undefined && change.end_time !== todo.end_time;
+        const dateChanged = change.date !== undefined && change.date !== occDate;
+        if (!startChanged && !endChanged && !dateChanged) return;
+        const times: TodoPatch = {};
+        if (change.start_time !== undefined) times.start_time = change.start_time;
+        if (change.end_time !== undefined) times.end_time = change.end_time;
+
+        if (todo.repeat === "none") {
+          // 단일 일정: 기존 id 행의 시간·날짜 필드만 UPDATE (새 행·임시 id를 만들지 않음)
+          if (change.date && change.date !== todo.date) await get().moveTodoToDate(todo, change.date, times);
+          else await get().updateTodo(todo.id, times);
+          return;
+        }
+        // 반복 일정: 실제 회차에서 시작한 변경이면 범위를 묻고, 아니면(검색 결과 등) 규칙 전체에 적용
+        if (!occursOn(todo, occDate)) {
+          await get().rescheduleRepeat(todo, occDate, change, "all");
+          return;
+        }
+        set({ repeatPrompt: { todo, occDate, change } });
+      },
+
+      resolveRepeatPrompt: async (scope) => {
+        const req = get().repeatPrompt;
+        set({ repeatPrompt: null });
+        // 취소: 저장 전이므로 화면은 원래 위치 그대로
+        if (!req || !scope) return;
+        // 창이 떠 있는 동안 바뀌었을 수 있으므로 최신 값 기준
+        const latest = get().todos.find((t) => t.id === req.todo.id) ?? req.todo;
+        await get().rescheduleRepeat(latest, req.occDate, req.change, scope);
+      },
+
+      rescheduleRepeat: async (todo, occDate, change, scope) => {
+        const userId = uid();
+        if (!userId) return;
+        const start_time = change.start_time !== undefined ? change.start_time : todo.start_time;
+        const end_time = change.end_time !== undefined ? change.end_time : todo.end_time;
+        const newDate = change.date ?? occDate;
+
+        if (scope === "all") {
+          // 모든 반복 일정: 마스터 행의 시간(날짜를 옮기면 시작일·요일/일자까지)을 함께 변경
+          const patch: TodoPatch = { start_time, end_time };
+          const delta = daysBetween(occDate, newDate);
+          if (delta) {
+            patch.date = addDays(todo.date, delta);
+            if (SHIFT_HISTORY_REPEATS.includes(todo.repeat)) {
+              patch.completed_dates = todo.completed_dates.map((d) => addDays(d, delta));
+              patch.skipped_dates = todo.skipped_dates.map((d) => addDays(d, delta));
+            }
+          }
+          await get().updateTodo(todo.id, patch);
+          return;
+        }
+
+        // 이번 일정만: 이 회차를 단일 일정으로 분리(INSERT)하고, 마스터에는 이 날짜를 제외로 기록
+        const wasDone = todo.completed_dates.includes(occDate);
+        const sb = supabase();
+        const { data, error } = await sb
+          .from("todos")
+          .insert({
+            user_id: userId,
+            title: todo.title,
+            category: todo.category,
+            tags: requireTags(todo.tags),
+            date: newDate,
+            start_time,
+            end_time,
+            repeat: "none",
+            completed_dates: wasDone ? [newDate] : [],
+          })
+          .select()
+          .single();
+        if (error) {
+          set({ error: `이번 일정을 분리하지 못했습니다: ${describeTodoError(error)}` });
+          return;
+        }
+        const single = normalizeTodo(data);
+        set((s) => ({ todos: [...s.todos.filter((t) => t.id !== single.id), single].sort(byStartThenCreated) }));
+
+        const ok = await get().updateTodo(todo.id, {
+          skipped_dates: [...new Set([...todo.skipped_dates, occDate])],
+          completed_dates: todo.completed_dates.filter((d) => d !== occDate),
+        });
+        if (!ok) {
+          // 제외 기록에 실패하면 같은 회차가 둘로 보이므로 분리한 일정을 되돌림
+          await sb.from("todos").delete().eq("id", single.id).eq("user_id", userId);
+          set((s) => ({ todos: s.todos.filter((t) => t.id !== single.id) }));
+          return;
+        }
+        // 세부 메모·하위 작업은 분리한 회차에도 복사 (실패해도 일정 분리는 유지)
+        const detail = await loadTodoDetail(sb, todo.id);
+        if (detail.ok && (detail.data.memo || detail.data.subtasks.length)) {
+          await saveTodoDetail(sb, single.id, detail.data, userId);
+        }
+        set((s) => ({
+          rev: s.rev + 1,
+          selectedTodoId: s.selectedTodoId === todo.id ? single.id : s.selectedTodoId,
+        }));
       },
 
       toggleDone: async (todo, date) => {
@@ -570,7 +767,8 @@ export const useCockpit = create<CockpitState>()(
 
       applyRemoteTodo: (row) => {
         const todo = normalizeTodo(row);
-        if (!todo.id || todo.user_id !== uid() || pendingWrites.has(todo.id)) return;
+        // 이 기기에서 방금 삭제한 항목의 늦은 UPDATE 메아리로 되살아나지 않도록
+        if (!todo.id || todo.user_id !== uid() || pendingWrites.has(todo.id) || deletedIds.has(todo.id)) return;
         set((s) => {
           const exists = s.todos.some((t) => t.id === todo.id);
           const todos = inLoadedRange(todo, s.loadedRange)
@@ -628,6 +826,7 @@ export const useCockpit = create<CockpitState>()(
       // 사용자 환경설정만 저장 (데이터는 Supabase가 원본)
       partialize: (s) => ({
         shortcuts: s.shortcuts,
+        hideCompleted: s.hideCompleted,
         activeTags: s.activeTags,
         activeCategories: s.activeCategories,
         monthCategories: s.monthCategories,

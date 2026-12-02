@@ -14,13 +14,14 @@ import {
   todayISO,
   weekDates,
 } from "@/lib/date";
-import { isTodoDrag, readTodoDrag } from "@/lib/dnd";
+import { isTodoDrag, readTodoDrag, readTodoDragDate } from "@/lib/dnd";
 import { DEADLINE_SLOT, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
 import { cn } from "@/lib/cn";
 import { getKoreanHoliday } from "@/lib/holidays";
 import { HolidayBadge } from "./HolidayBadge";
+import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
 import { allDayChipStyle } from "./AllDayBanner";
@@ -29,16 +30,21 @@ import { coversDate, useAllDay } from "@/store/allDay";
 const byTime = (a: Todo, b: Todo) =>
   (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999);
 
-/** 드롭된 할 일을 해당 날짜로 이동 (목록·이동 필요 목록 어디서 왔든) */
+/**
+ * 드롭된 할 일을 해당 날짜로 이동 (목록·이동 필요 목록 어디서 왔든).
+ * 단일 일정은 같은 id의 날짜만 UPDATE, 반복 일정은 끌어온 회차 기준으로 범위 선택 창
+ */
 export function useDropToDate() {
-  const moveTodoToDate = useCockpit((s) => s.moveTodoToDate);
+  const scheduleTodo = useCockpit((s) => s.scheduleTodo);
   return (e: React.DragEvent, iso: string) => {
     const id = readTodoDrag(e);
     if (!id) return;
     e.preventDefault();
-    const { todos, overdue } = useCockpit.getState();
+    const { todos, overdue, selectedDate } = useCockpit.getState();
     const todo = todos.find((t) => t.id === id) ?? overdue.find((t) => t.id === id);
-    if (todo) void moveTodoToDate(todo, iso);
+    if (!todo) return;
+    const occDate = todo.repeat === "none" ? todo.date : (readTodoDragDate(e) ?? selectedDate);
+    void scheduleTodo(todo, occDate, { date: iso });
   };
 }
 
@@ -59,6 +65,7 @@ export function WeekBar() {
   const clearFilter = useCockpit((s) => s.clearCategories);
   const filter = useActiveCategoryFilter(storedFilter);
   const filtering = filter.length > 0;
+  const hideCompleted = useCockpit((s) => s.hideCompleted);
 
   const days = weekDates(selectedDate);
   const today = todayISO();
@@ -88,6 +95,7 @@ export function WeekBar() {
         {/* 1차 태그 필터 — 남는 폭을 쓰고, 좁은 화면에서는 아랫줄 전체 폭 + 가로 스크롤 */}
         <span aria-hidden className="mx-1 hidden h-4 w-px shrink-0 bg-black/10 sm:block" />
         <CategoryFilterChips value={filter} onToggle={toggleFilter} onClear={clearFilter} className="max-sm:w-full" />
+        <HideCompletedToggle className="ml-auto max-sm:hidden" />
 
       </div>
 
@@ -95,7 +103,9 @@ export function WeekBar() {
         {perDay.map(({ iso, items }, i) => {
           const done = items.filter((t) => isDoneOn(t, iso)).length;
           const dueCount = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
-          const timedItems = items.filter((t) => t.start_time);
+          // 칸에 보이는 일정: 완료 숨김이 켜져 있으면 남은 일만 (진행률은 전체 기준)
+          const timedItems = items.filter((t) => t.start_time && !(hideCompleted && isDoneOn(t, iso)));
+          const shownCount = hideCompleted ? items.length - done : items.length;
           // 태그 필터 중에는 태그가 없는 외부 캘린더 일정은 숨김
           const external = filtering ? [] : externalOn(iso);
           const allDay = allDayEvents.filter((e) => coversDate(e, iso));
@@ -213,9 +223,9 @@ export function WeekBar() {
                     외부 일정 {external.length}건
                   </div>
                 )}
-                {items.length - Math.min(timedItems.length, rows) > 0 && (
+                {shownCount - Math.min(timedItems.length, rows) > 0 && (
                   <div className={cn("truncate text-[10px]", selected ? "text-white/70" : "text-ink-2")}>
-                    {timedItems.length > rows ? `+${items.length - rows}건` : `시간 미지정 ${items.length - timedItems.length}건`}
+                    {timedItems.length > rows ? `+${shownCount - rows}건` : `시간 미지정 ${shownCount - timedItems.length}건`}
                   </div>
                 )}
               </div>
