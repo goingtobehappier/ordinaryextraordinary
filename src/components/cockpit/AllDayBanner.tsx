@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, Loader2, Plus, Trash2, X } from "lucide-react";
 import {
@@ -14,6 +14,8 @@ import {
 } from "@/store/allDay";
 import { cn } from "@/lib/cn";
 import { GlassButton, GlassInput } from "@/components/ui/Glass";
+import { useCalendar } from "@/store/calendar";
+import { useSourceColors } from "./ExternalEvents";
 
 /** "2026-11-10" → "11/10" */
 const md = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
@@ -27,6 +29,104 @@ type Editing = { mode: "add" } | { mode: "edit"; event: AllDayEvent } | null;
 export function useAllDayOn(date: string) {
   const events = useAllDay((s) => s.events);
   return events.filter((e) => coversDate(e, date));
+}
+
+/** 종일 표시 항목: 직접 등록한 종일 일정 + 외부 캘린더의 종일 일정(성탄절·휴일 등) */
+export type AllDayItem = {
+  key: string;
+  title: string;
+  emoji: string | null;
+  color: string;
+  /** 직접 등록한 일정 (외부 일정은 읽기 전용이라 없음) */
+  event: AllDayEvent | null;
+  /** 외부 캘린더 이름 */
+  source?: string;
+};
+
+const EXTERNAL_FALLBACK = "#8e8e93";
+
+/** 날짜 → 종일 표시 항목 (주간 카드·월간 칸·타임블록 종일 줄 공용) */
+export function useAllDayItemsByDate() {
+  const events = useAllDay((s) => s.events);
+  const external = useCalendar((s) => s.events);
+  const sources = useCalendar((s) => s.sources);
+  const colors = useSourceColors();
+  return useMemo(() => {
+    const extByDate = new Map<string, AllDayItem[]>();
+    for (const e of external) {
+      if (!e.allDay) continue;
+      const item: AllDayItem = {
+        key: e.id,
+        title: e.title,
+        emoji: null,
+        color: colors.get(e.sourceId) ?? EXTERNAL_FALLBACK,
+        event: null,
+        source: sources.find((s) => s.id === e.sourceId)?.name,
+      };
+      const list = extByDate.get(e.date);
+      if (list) list.push(item);
+      else extByDate.set(e.date, [item]);
+    }
+    return (iso: string): AllDayItem[] => [
+      ...events
+        .filter((e) => coversDate(e, iso))
+        .map((e) => ({ key: e.id, title: e.title, emoji: e.emoji, color: e.color, event: e })),
+      ...(extByDate.get(iso) ?? []),
+    ];
+  }, [events, external, sources, colors]);
+}
+
+export const allDayItemTooltip = (it: AllDayItem) =>
+  [
+    `${it.emoji ? `${it.emoji} ` : ""}${it.title}`,
+    it.event?.end_date ? `${md(it.event.date)}–${md(it.event.end_date)}` : "종일",
+    it.source && `외부 캘린더 · ${it.source}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+/**
+ * 주간 카드·월간 칸의 종일 일정 요약: 첫 항목을 칩으로, 나머지는 +N.
+ * inverted = 파란 선택 카드 위 (흰 글씨)
+ */
+export function AllDaySummary({
+  items,
+  inverted = false,
+  className,
+}: {
+  items: AllDayItem[];
+  inverted?: boolean;
+  className?: string;
+}) {
+  if (!items.length) return null;
+  const first = items[0];
+  return (
+    <div
+      className={cn("flex min-w-0 items-center gap-0.5", className)}
+      title={items.map(allDayItemTooltip).join("\n")}
+      aria-label={`종일 일정 ${items.length}건: ${items.map((i) => i.title).join(", ")}`}
+    >
+      <span
+        className={cn(
+          "flex min-w-0 items-center gap-0.5 rounded-md border px-1 py-px text-[10px] font-semibold leading-tight md:text-[11px]",
+          inverted && "border-white/30 bg-white/20 text-white",
+        )}
+        style={inverted ? undefined : allDayChipStyle(first.color)}
+      >
+        {first.emoji ? (
+          <span aria-hidden className="shrink-0">{first.emoji}</span>
+        ) : (
+          <CalendarDays aria-hidden className="size-2.5 shrink-0" />
+        )}
+        <span className="min-w-0 truncate">{first.title}</span>
+      </span>
+      {items.length > 1 && (
+        <span className={cn("shrink-0 text-[10px] font-semibold", inverted ? "text-white/80" : "text-ink-2")}>
+          +{items.length - 1}
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** 다른 화면(주간 카드 등)에서 쓰는 칩 색상 */
@@ -43,6 +143,7 @@ export const allDayChipStyle = (color: string) => ({
  */
 export function AllDayInline({ date, compact = false, className }: { date: string; compact?: boolean; className?: string }) {
   const events = useAllDayOn(date);
+  const externalAllDay = useAllDayItemsByDate()(date).filter((i) => !i.event);
   const [editing, setEditing] = useState<Editing>(null);
 
   return (
@@ -65,6 +166,18 @@ export function AllDayInline({ date, compact = false, className }: { date: strin
           )}
         </button>
       ))}
+      {/* 외부 캘린더 종일 일정(성탄절·휴일 등): 읽기 전용 */}
+      {externalAllDay.map((it) => (
+        <span
+          key={it.key}
+          title={allDayItemTooltip(it)}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold"
+          style={allDayChipStyle(it.color)}
+        >
+          <CalendarDays aria-hidden className="size-3 shrink-0" />
+          <span className={cn("truncate", compact ? "max-w-[88px]" : "max-w-[160px]")}>{it.title}</span>
+        </span>
+      ))}
       <button
         type="button"
         onClick={() => setEditing({ mode: "add" })}
@@ -73,7 +186,7 @@ export function AllDayInline({ date, compact = false, className }: { date: strin
         title="종일 일정 추가 (연차·휴가·여행 등)"
       >
         <Plus className="size-3.5" />
-        {events.length === 0 && !compact && (
+        {events.length + externalAllDay.length === 0 && !compact && (
           <span className="flex items-center gap-0.5">
             <CalendarDays className="size-3" />
             종일

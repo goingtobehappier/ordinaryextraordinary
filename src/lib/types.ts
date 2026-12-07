@@ -44,6 +44,8 @@ export type Todo = {
   title: string;
   category: Category;
   date: string; // YYYY-MM-DD
+  /** 기간 업무의 종료일(포함, YYYY-MM-DD). null = 하루짜리. 반복 없는 업무에만 적용 (019 마이그레이션) */
+  end_date: string | null;
   start_time: string | null; // HH:MM[:SS]
   end_time: string | null;
   tags: string[];
@@ -66,13 +68,16 @@ export const REPEATS: Repeat[] = ["none", "daily", "weekdays", "weekly", "monthl
 /** DB 행을 앱 형태로 정규화 (컬럼 누락·null이어도 안전하게) */
 export function normalizeTodo(row: Record<string, unknown>): Todo {
   const r = row as Partial<Todo> & { due_date?: string | null };
+  const date = (r.date ?? r.due_date ?? r.created_at ?? "").slice(0, 10);
+  const repeat: Repeat = REPEATS.includes(r.repeat as Repeat) ? (r.repeat as Repeat) : "none";
   return {
     ...(r as Todo),
     category: typeof r.category === "string" && r.category.trim() ? r.category : DEFAULT_CATEGORY,
-    date: (r.date ?? r.due_date ?? r.created_at ?? "").slice(0, 10),
+    date,
+    end_date: repeat === "none" && typeof r.end_date === "string" && r.end_date.slice(0, 10) > date ? r.end_date.slice(0, 10) : null,
     // 태그는 필수: 비어 있는 기존 데이터는 기본 태그로 표시
     tags: Array.isArray(r.tags) && r.tags.length ? r.tags : [DEFAULT_TAG],
-    repeat: REPEATS.includes(r.repeat as Repeat) ? (r.repeat as Repeat) : "none",
+    repeat,
     completed_dates: Array.isArray(r.completed_dates) ? r.completed_dates : [],
     skipped_dates: Array.isArray(r.skipped_dates) ? r.skipped_dates : [],
   };

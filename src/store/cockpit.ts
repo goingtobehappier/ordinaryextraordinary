@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { createClient } from "@/lib/supabase/client";
-import { addDays, addMonths, daysBetween, isDoneOn, isOverdue, occursOn, todayISO } from "@/lib/date";
+import { addDays, addMonths, daysBetween, isDoneOn, isOverdue, occurrenceDate, occursOn, rangeEnd, todayISO } from "@/lib/date";
 import { fetchAllPages } from "@/lib/fetchAll";
 import { loadTodoDetail, saveTodoDetail } from "@/lib/todoDetails";
 import {
@@ -105,6 +105,8 @@ export type NewTodoInput = {
   title: string;
   category: Category;
   date: string;
+  /** 기간 업무의 종료일 (선택, 반복 없는 업무만) */
+  end_date?: string | null;
   start_time: string | null;
   end_time: string | null;
   tags: string[];
@@ -117,6 +119,7 @@ export type TodoPatch = Partial<
     | "title"
     | "category"
     | "date"
+    | "end_date"
     | "start_time"
     | "end_time"
     | "tags"
@@ -146,6 +149,9 @@ const isPersistedId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 function describeTodoError(e: { code?: string; message: string }): string {
   if (e.code === "23514" && /repeat/i.test(e.message)) {
     return "DB가 분기·매년 반복을 아직 허용하지 않습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
+  }
+  if ((e.code === "PGRST204" || e.code === "42703") && /end_date/.test(e.message)) {
+    return "기간 업무에 필요한 컬럼이 없습니다. supabase/migrations/019_todo_range_weekly_carry.sql을 실행해 주세요.";
   }
   if ((e.code === "PGRST204" || e.code === "42703") && /skipped_dates/.test(e.message)) {
     return "'이번 일정만 변경'에 필요한 컬럼이 없습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
@@ -237,6 +243,8 @@ type CockpitState = {
   /** extra: 날짜와 함께 바꿀 값 (예: 타임블록에 놓을 때 시작·종료 시각) */
   moveTodoToDate: (todo: Todo, date: string, extra?: TodoPatch) => Promise<void>;
   deleteTodo: (id: string) => Promise<void>;
+  /** 단일 업무의 기간 설정: 시작일·종료일(포함). 종료일이 시작일 이하·null이면 하루짜리 */
+  setTodoRange: (todo: Todo, start: string, end: string | null) => Promise<boolean>;
   /**
    * 일정 날짜·시간 변경의 단일 진입점 (타임블록 드래그·리사이즈, 목록/달력 드롭, 상세 패널 시간 수정).
    * 단일 일정은 기존 id의 행만 UPDATE (복제 없음), 반복 일정은 범위 선택 창을 띄움.
@@ -274,8 +282,13 @@ const endWrite = (id: string) => {
 const inLoadedRange = (t: Todo, loadedRange: string | null) => {
   if (!loadedRange) return false;
   const [start, end] = loadedRange.split("_");
-  return t.repeat === "none" ? t.date >= start && t.date <= end : t.date <= end;
+  return t.repeat === "none" ? rangeEnd(t) >= start && t.date <= end : t.date <= end;
 };
+
+/** DB에 end_date 컬럼이 있는지 (019 마이그레이션 전이면 조회 조건에서 빼고 다시 시도) */
+let rangeColumn = true;
+const isMissingEndDate = (e: { code?: string; message: string } | null) =>
+  !!e && /end_date/.test(e.message) && (e.code === "42703" || e.code === "PGRST204" || e.code === "PGRST100" || /column/i.test(e.message));
 
 const supabase = () => createClient();
 
@@ -308,9 +321,11 @@ const byStartThenCreated = (a: Todo, b: Todo) =>
  *   이어 붙이는 구간에서는 이미 받은 범위에 들어 있음)
  */
 async function fetchTodosRange(userId: string, r: DateRange, withRepeatBefore: boolean) {
-  const filter = withRepeatBefore
-    ? `and(date.gte.${r.start},date.lte.${r.end}),and(repeat.neq.none,date.lt.${r.start})`
-    : `and(date.gte.${r.start},date.lte.${r.end})`;
+  const parts = [`and(date.gte.${r.start},date.lte.${r.end})`];
+  if (withRepeatBefore) parts.push(`and(repeat.neq.none,date.lt.${r.start})`);
+  // 구간 앞에서 시작해 구간 안까지 이어지는 기간 업무
+  if (rangeColumn) parts.push(`and(date.lt.${r.start},end_date.gte.${r.start})`);
+  const filter = parts.join(",");
   const res = await fetchAllPages(
     (from, to) =>
       supabase()
@@ -323,6 +338,10 @@ async function fetchTodosRange(userId: string, r: DateRange, withRepeatBefore: b
         .range(from, to),
     { pageSize: RANGE_PAGE, max: RANGE_LIMIT },
   );
+  if (rangeColumn && isMissingEndDate(res.error)) {
+    rangeColumn = false;
+    return fetchTodosRange(userId, r, withRepeatBefore);
+  }
   return { todos: res.data.map(normalizeTodo), error: res.error, truncated: res.truncated };
 }
 
@@ -526,13 +545,16 @@ export const useCockpit = create<CockpitState>()(
           set({ error: "로그인이 필요합니다." });
           return null;
         }
+        // 종료일이 없으면 컬럼을 보내지 않음 (019 마이그레이션 전 DB에서도 추가 가능)
+        const { end_date, ...rest } = input;
+        const row = end_date && end_date > input.date && input.repeat === "none" ? { ...rest, end_date } : rest;
         const { data, error } = await supabase()
           .from("todos")
-          .insert({ ...input, user_id: userId, tags: requireTags(input.tags) })
+          .insert({ ...row, user_id: userId, tags: requireTags(input.tags) })
           .select()
           .single();
         if (error) {
-          set({ error: error.message });
+          set({ error: describeTodoError(error) });
           return null;
         }
         const todo = normalizeTodo(data);
@@ -595,11 +617,30 @@ export const useCockpit = create<CockpitState>()(
         const wasDone = todo.completed_dates.includes(todo.date);
         // 목록에 없던(이동 필요 목록에서 온) 항목도 화면에 보이도록 추가
         if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
+        // 기간 업무는 길이를 유지한 채 함께 이동
+        const shift = todo.end_date && extra?.end_date === undefined ? { end_date: addDays(todo.end_date, daysBetween(todo.date, date)) } : {};
         await get().updateTodo(todo.id, {
+          ...shift,
           ...extra,
           date,
           completed_dates: wasDone ? [date] : [],
         });
+      },
+
+      setTodoRange: async (todo, start, end) => {
+        if (todo.repeat !== "none") {
+          set({ error: "반복 일정은 기간을 지정할 수 없습니다. 반복을 '반복 없음'으로 바꾼 뒤 설정하세요." });
+          return false;
+        }
+        const end_date = end && end > start ? end : null;
+        if (start === todo.date && end_date === todo.end_date) return true;
+        const patch: TodoPatch = { end_date };
+        if (start !== todo.date) {
+          patch.date = start;
+          patch.completed_dates = todo.completed_dates.includes(todo.date) ? [start] : [];
+        }
+        if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
+        return get().updateTodo(todo.id, patch);
       },
 
       deleteTodo: async (id) => {
@@ -757,9 +798,11 @@ export const useCockpit = create<CockpitState>()(
       toggleDone: async (todo, date) => {
         // 이동 필요 목록에서만 불러온(캐시 밖) 항목도 완료 후 상세 패널에서 계속 보이도록 추가
         if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
-        const completed_dates = isDoneOn(todo, date)
-          ? todo.completed_dates.filter((d) => d !== date)
-          : [...todo.completed_dates, date];
+        // 단일 업무(기간 업무 포함)는 어느 날짜에서 체크해도 시작일에 기록
+        const key = occurrenceDate(todo, date);
+        const completed_dates = isDoneOn(todo, key)
+          ? todo.completed_dates.filter((d) => d !== key)
+          : [...todo.completed_dates, key];
         await get().updateTodo(todo.id, { completed_dates });
       },
 

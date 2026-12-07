@@ -1,21 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ListChecks, Loader2, Plus } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Clock, List, ListChecks, Loader2, Plus } from "lucide-react";
 import { DEFAULT_TAG, useCockpit } from "@/store/cockpit";
-import { formatLong, isDoneOn, occursOn, timeToMinutes, todayISO } from "@/lib/date";
+import { formatLong, isDoneOn, minutesToTime, occursOn, timeToMinutes, todayISO } from "@/lib/date";
 import { DEFAULT_CATEGORY } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { GlassInput, GlassPanel } from "@/components/ui/Glass";
 import { TodoList } from "./TodoBoard";
+import { TimeBlocks } from "./TimeBlocks";
 import { createClient } from "@/lib/supabase/client";
 import { resolveTodoTags } from "@/lib/tagInference";
 import { useCategories } from "@/store/categories";
 
 /**
- * 월간 보기 우측 상단: 달력에서 선택한 날짜의 과업 리스트 (타임블록 없음)
- * - 항목 클릭 → 좌측 하단 상세 패널, 달력의 다른 날짜로 끌어 옮기기 가능
- * - 간단 추가: 제목만 입력 후 Enter (시간·태그는 상세 패널에서 편집)
+ * 월간 보기 우측 상단: 달력에서 선택한 날짜의 과업 리스트 / 타임블록 전환
+ * - 항목 클릭 → 상세 패널, 달력의 다른 날짜로 끌어 옮기기 가능
+ * - 타임블록: 월간 보기에서도 블록을 끌어 시간 이동·길이 조절, 목록·달력에서 끌어다 놓아 시간 지정
+ * - 간단 추가: 제목만 입력 후 Enter (빈 시간 칸을 누르면 그 시간으로 추가)
  */
 export function DayTaskPanel({ className }: { className?: string }) {
   const selectedDate = useCockpit((s) => s.selectedDate);
@@ -24,6 +26,10 @@ export function DayTaskPanel({ className }: { className?: string }) {
   const addTodo = useCockpit((s) => s.addTodo);
   const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
+  const [mode, setMode] = useState<"list" | "time">("list");
+  /** 타임블록 빈 칸에서 고른 시작 시각 (다음 추가에 1시간으로 적용) */
+  const [slot, setSlot] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const dayTodos = useMemo(
     () =>
@@ -54,13 +60,16 @@ export function DayTaskPanel({ className }: { className?: string }) {
       title: t,
       category: resolved.category,
       date: selectedDate,
-      start_time: null,
-      end_time: null,
+      start_time: slot,
+      end_time: slot ? minutesToTime(timeToMinutes(slot)! + 60) : null,
       tags: resolved.tags,
       repeat: "none",
     });
     setSaving(false);
-    if (created) setTitle("");
+    if (created) {
+      setTitle("");
+      setSlot(null);
+    }
   }
 
   return (
@@ -79,6 +88,31 @@ export function DayTaskPanel({ className }: { className?: string }) {
         <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-ink-2">
           {loading ? <Loader2 className="size-3.5 animate-spin" /> : `${doneCount}/${dayTodos.length} 완료`}
         </span>
+        {/* 목록 ↔ 타임블록 */}
+        <div role="radiogroup" aria-label="표시 방식" className="flex shrink-0 rounded-md bg-black/5 p-0.5">
+          {(
+            [
+              ["list", List, "목록"],
+              ["time", Clock, "타임블록 (끌어서 시간 변경)"],
+            ] as const
+          ).map(([value, Icon, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={mode === value}
+              aria-label={label}
+              title={label}
+              onClick={() => setMode(value)}
+              className={cn(
+                "flex size-7 items-center justify-center rounded-[5px] text-ink-2 transition-colors",
+                mode === value ? "bg-white text-ink shadow-sm" : "hover:text-ink",
+              )}
+            >
+              <Icon className="size-3.5" />
+            </button>
+          ))}
+        </div>
       </div>
 
       <form
@@ -95,12 +129,13 @@ export function DayTaskPanel({ className }: { className?: string }) {
             <Plus className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-apple-blue" />
           )}
           <GlassInput
+            ref={inputRef}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") e.currentTarget.blur();
             }}
-            placeholder="이 날짜에 할 일 추가 → Enter"
+            placeholder={slot ? `${slot}에 할 일 추가 → Enter` : "이 날짜에 할 일 추가 → Enter"}
             className="w-full pl-9"
             maxLength={300}
             autoComplete="off"
@@ -109,14 +144,27 @@ export function DayTaskPanel({ className }: { className?: string }) {
         </div>
       </form>
 
-      <TodoList
-        todos={dayTodos}
-        date={selectedDate}
-        emptyFiltered={false}
-        compact
-        emptyHint="위 입력창에서 추가하거나, 달력 날짜를 더블클릭해 일간 보기로 여세요."
-        className="flex-1"
-      />
+      {mode === "list" ? (
+        <TodoList
+          todos={dayTodos}
+          date={selectedDate}
+          emptyFiltered={false}
+          compact
+          emptyHint="위 입력창에서 추가하거나, 달력 날짜를 더블클릭해 일간 보기로 여세요."
+          className="flex-1"
+        />
+      ) : (
+        <TimeBlocks
+          todos={dayTodos}
+          date={selectedDate}
+          showCheck
+          className="min-h-[240px] flex-1"
+          onPickSlot={(start) => {
+            setSlot(start);
+            inputRef.current?.focus();
+          }}
+        />
+      )}
     </GlassPanel>
   );
 }

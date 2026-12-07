@@ -43,6 +43,8 @@ type Todo = {
   category: string;
   tags: string[];
   date: string;
+  /** 기간 업무 종료일 (019). null = 하루짜리 */
+  end_date: string | null;
   start_time: string | null;
   end_time: string | null;
   repeat: Repeat;
@@ -91,9 +93,14 @@ function occursEveryMonths(anchor: string, iso: string, step: number): boolean {
   return d.getUTCDate() === Math.min(a.getUTCDate(), lastDay);
 }
 
+/** 완료 여부: 단일 업무(기간 업무 포함)는 시작일에 기록 */
+function isDone(t: Todo, iso: string): boolean {
+  return t.completed_dates.includes(t.repeat === "none" ? t.date : iso);
+}
+
 function occursOn(t: Todo, iso: string): boolean {
   if (iso < t.date) return false;
-  if (t.repeat === "none") return iso === t.date;
+  if (t.repeat === "none") return iso <= (t.end_date ?? t.date);
   if (t.skipped_dates.includes(iso)) return false;
   if (t.repeat === "daily") return true;
   if (t.repeat === "weekdays") return weekdayIndex(iso) < 5;
@@ -141,6 +148,7 @@ function normalize(r: Record<string, unknown>): Todo {
     category: typeof row.category === "string" ? row.category : "",
     tags: Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [],
     date: String(row.date ?? row.due_date ?? row.created_at ?? "").slice(0, 10),
+    end_date: typeof row.end_date === "string" && row.repeat === "none" ? row.end_date.slice(0, 10) : null,
     start_time: row.start_time ?? null,
     end_time: row.end_time ?? null,
     repeat: REPEATS.includes(row.repeat as Repeat) ? (row.repeat as Repeat) : "none",
@@ -207,7 +215,7 @@ Deno.serve(async (req) => {
   const { data: todoRows, error: todoErr } = await todoQuery
     // 자정 직후(00:00~00:04) 일정의 '5분 전' 알림을 전날 밤에 보내려면 내일 일정도 필요
     .lte("date", nextDay(todays[todays.length - 1]))
-    .or(`repeat.neq.none,date.gte.${todays[0]}`);
+    .or(`repeat.neq.none,date.gte.${todays[0]},end_date.gte.${todays[0]}`);
   if (todoErr) return Response.json({ error: todoErr.message }, { status: 500 });
   const todos = (todoRows ?? []).map(normalize);
 
@@ -220,7 +228,7 @@ Deno.serve(async (req) => {
     const slot = digestSlot(min);
     if (slot !== null) {
       const unscheduled = todos.filter(
-        (t) => t.user_id === g.userId && !t.start_time && occursOn(t, date) && !t.completed_dates.includes(date),
+        (t) => t.user_id === g.userId && !t.start_time && occursOn(t, date) && !isDone(t, date),
       );
       if (unscheduled.length) {
         // 날짜·슬롯·시간대별 1회 (발송 기록으로 Cron 중복 호출·지연 허용 구간에도 한 번만)
@@ -234,7 +242,7 @@ Deno.serve(async (req) => {
     if (min >= 24 * 60 - LEAD_MIN) days.push({ day: nextDay(date), offset: 24 * 60 });
     for (const { day, offset } of days) {
       for (const t of todos) {
-        if (t.user_id !== g.userId || !occursOn(t, day) || t.completed_dates.includes(day)) continue;
+        if (t.user_id !== g.userId || !occursOn(t, day) || isDone(t, day)) continue;
         const startMin = toMin(t.start_time);
         if (startMin === null) continue; // 시간 미지정은 위 리마인드에서 처리
         const start = startMin + offset;

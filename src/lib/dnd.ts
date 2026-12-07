@@ -24,3 +24,21 @@ export function readTodoDrag(e: DragEvent): string | null {
 export function readTodoDragDate(e: DragEvent): string | null {
   return e.dataTransfer.getData(TODO_DRAG_DATE_TYPE) || null;
 }
+
+/** 기간 업무의 종료일 끌기 (월간·주간 칸에 놓으면 그 날짜까지로 기간 설정) */
+export const TODO_END_DRAG_TYPE = "application/x-cockpit-todo-end";
+
+export function startTodoEndDrag(e: DragEvent, todo: Todo) {
+  e.stopPropagation();
+  e.dataTransfer.setData(TODO_END_DRAG_TYPE, todo.id);
+  e.dataTransfer.setData("text/plain", `${todo.title} 종료일`);
+  e.dataTransfer.effectAllowed = "move";
+}
+
+export function isTodoEndDrag(e: DragEvent) {
+  return e.dataTransfer.types.includes(TODO_END_DRAG_TYPE);
+}
+
+export function readTodoEndDrag(e: DragEvent): string | null {
+  return e.dataTransfer.getData(TODO_END_DRAG_TYPE) || null;
+}

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CalendarRange,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -21,9 +22,12 @@ import {
   formatLong,
   isCarryOver,
   isDoneOn,
+  isMultiDay,
   minutesToTime,
   occurrenceDate,
   occursOn,
+  rangeLabel,
+  rangeLength,
   shortMonthDay,
   timeToMinutes,
   todayISO,
@@ -273,6 +277,20 @@ export function TodoBoard() {
   );
 }
 
+/** 기간 업무 뱃지 (예: 12/7–12/8 · 2일) */
+export function RangeBadge({ todo }: { todo: Todo }) {
+  if (!isMultiDay(todo)) return null;
+  return (
+    <span
+      title={`기간 업무 · ${formatLong(todo.date)} ~ ${rangeLabel(todo)} (${rangeLength(todo)}일)`}
+      className="flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md bg-[#007aff]/10 px-1.5 py-px text-[10px] font-medium tabular-nums text-[#0057b8]"
+    >
+      <CalendarRange className="size-3" aria-hidden />
+      {rangeLabel(todo)}
+    </span>
+  );
+}
+
 /** 오늘 목록에 함께 보이는 지난 미완료 항목의 원래 예정일 뱃지 (예: 11/22) */
 function CarryOverBadge({ date }: { date: string }) {
   return (
@@ -333,6 +351,7 @@ function UntimedStrip({ todos, date }: { todos: Todo[]; date: string }) {
                 <span className={cn("size-1.5 shrink-0 rounded-full", styleOf(t.category).dot)} aria-hidden />
                 <span className={cn("min-w-0 flex-1 truncate text-sm", done && "text-ink-2 line-through")}>{t.title}</span>
                 {carried && <CarryOverBadge date={t.date} />}
+                <RangeBadge todo={t} />
                 <span className="shrink-0 text-[11px] text-ink-2">{t.category}</span>
               </button>
             </li>
@@ -362,6 +381,8 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
   const [tagChips, setTagChips] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
   const [repeat, setRepeat] = useState<Repeat>("none");
+  /** 기간 업무 종료일 (선택). 비우거나 시작일 이하면 하루짜리 */
+  const [endDate, setEndDate] = useState("");
   const [saving, setSaving] = useState(false);
   const [timeError, setTimeError] = useState(false);
 
@@ -438,6 +459,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
       title: t,
       category: resolved.category,
       date: selectedDate,
+      end_date: repeat === "none" && endDate > selectedDate ? endDate : null,
       // 시간·반복은 선택 사항: 비우면 null / 반복 없음
       start_time: start || null,
       end_time: start ? end || null : null,
@@ -453,6 +475,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
       setTagChips([]);
       setTagDraft("");
       setRepeat("none");
+      setEndDate("");
       setTimeError(false);
       titleRef.current?.focus();
     }
@@ -521,6 +544,37 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
           aria-label="종료 시간 (선택)"
         />
       </div>
+      {/* 기간(선택): 선택한 날짜부터 이 날짜까지 이어지는 업무. 반복 일정에는 쓰지 않음 */}
+      {repeat === "none" && (
+        <label
+          className={cn(
+            "flex h-9 shrink-0 items-center gap-1 rounded-md border border-black/5 bg-white/60 px-2 text-sm",
+            endDate && endDate <= selectedDate && "ring-2 ring-[#ff3b30]/50",
+          )}
+          title="기간 업무: 종료일 (선택)"
+        >
+          <CalendarRange className="size-3.5 text-ink-2" aria-hidden />
+          <span className="text-xs text-ink-2">~</span>
+          <input
+            type="date"
+            value={endDate}
+            min={addDays(selectedDate, 1)}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="w-[118px] bg-transparent text-xs tabular-nums outline-none"
+            aria-label="종료일 (선택, 기간 업무)"
+          />
+          {endDate && (
+            <button
+              type="button"
+              onClick={() => setEndDate("")}
+              className="rounded px-0.5 text-xs text-ink-2 hover:bg-black/5"
+              aria-label="종료일 지우기"
+            >
+              ×
+            </button>
+          )}
+        </label>
+      )}
       <CategoryPicker
         ref={categoryRef}
         value={category}
@@ -657,6 +711,7 @@ export function TodoList({
                 {untimed && <span className="sr-only">시간 미지정</span>}
                 {/* 지난 미완료: 원래 예정일 뱃지 */}
                 {carried && <CarryOverBadge date={t.date} />}
+                <RangeBadge todo={t} />
                 {t.repeat !== "none" && (
                   <span title={`${REPEAT_LABEL[t.repeat]} 반복`} className="flex shrink-0 items-center text-apple-blue">
                     <RepeatIcon className="size-3" aria-hidden />

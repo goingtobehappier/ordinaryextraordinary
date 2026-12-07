@@ -6,6 +6,7 @@ import { useCockpit } from "@/store/cockpit";
 import {
   WEEKDAY_KO,
   isDoneOn,
+  isMultiDay,
   monthGrid,
   occursOn,
   parseISODate,
@@ -14,7 +15,7 @@ import {
   toISODate,
   todayISO,
 } from "@/lib/date";
-import { isTodoDrag, startTodoDrag } from "@/lib/dnd";
+import { startTodoDrag } from "@/lib/dnd";
 import { DEADLINE_SLOT } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
@@ -22,7 +23,9 @@ import { getKoreanHoliday } from "@/lib/holidays";
 import { HolidayBadge } from "./HolidayBadge";
 import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
-import { useDropToDate } from "./WeekBar";
+import { isDateDrop, useDropToDate } from "./WeekBar";
+import { AllDaySummary, useAllDayItemsByDate } from "./AllDayBanner";
+import { EndHandle, RangeBar, byRangeOrder } from "./RangeBar";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
 
@@ -51,6 +54,7 @@ export function MonthView() {
   const [dragOver, setDragOver] = useState<string | null>(null);
   const externalOn = useExternalEventsByDate();
   const sourceColors = useSourceColors();
+  const allDayOn = useAllDayItemsByDate();
 
   const cur = parseISODate(selectedDate);
   const month = cur.getMonth();
@@ -83,8 +87,8 @@ export function MonthView() {
         <CategoryFilterChips value={filter} onToggle={toggleFilter} onClear={clearFilter} />
         {loading && <Loader2 className="size-4 shrink-0 animate-spin text-ink-2" />}
         <HideCompletedToggle className="ml-auto 2xl:ml-0" />
-        <span className="ml-auto hidden min-w-0 truncate text-xs text-ink-2 2xl:block" title="클릭: 날짜 선택 · 더블클릭: 일간 보기 · 할 일을 다른 날짜로 끌어 옮기기">
-          클릭: 날짜 선택 · 더블클릭: 일간 보기 · 할 일을 다른 날짜로 끌어 옮기기
+        <span className="ml-auto hidden min-w-0 truncate text-xs text-ink-2 2xl:block" title="클릭: 날짜 선택 · 더블클릭: 일간 보기 · 끌어서 날짜 이동 · 오른쪽 끝을 끌어 기간 설정">
+          클릭: 날짜 선택 · 더블클릭: 일간 보기 · 끌어서 날짜 이동 · 오른쪽 끝을 끌어 기간 설정
         </span>
       </div>
 
@@ -100,16 +104,22 @@ export function MonthView() {
         {days.map((iso, i) => {
           const dayItems = todos.filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)));
           // 완료 숨김(기본): 좁은 칸에는 남은 일만. 마감 표시는 원래도 미완료 기준
-          const items = (hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems).sort(
-            (a, b) => (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999),
-          );
+          const shownItems = hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems;
+          // 기간 업무는 칸마다 같은 순서로 맨 위에 막대로, 나머지는 시간순
+          const ranges = shownItems.filter(isMultiDay).sort(byRangeOrder);
+          const singles = shownItems
+            .filter((t) => !isMultiDay(t))
+            .sort((a, b) => (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999));
+          const items = [...ranges, ...singles];
+          const allDay = allDayOn(iso);
           const inMonth = parseISODate(iso).getMonth() === month;
           const selected = iso === selectedDate;
           const holiday = getKoreanHoliday(iso);
           const due = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
           // 외부 일정은 할 일 다음 남는 칸에 표시, 넘치는 건수는 '더보기'에 합산
           // 태그 필터 중에는 태그가 없는 외부 캘린더 일정은 숨김
-          const external = filtering ? [] : externalOn(iso);
+          // 종일 외부 일정은 날짜 옆 종일 칩으로 표시하므로 제외
+          const external = filtering ? [] : externalOn(iso).filter((e) => !e.allDay);
           const externalShown = external.slice(0, Math.max(0, MAX_ITEMS - items.length));
           const hidden = items.length + external.length - Math.min(items.length, MAX_ITEMS) - externalShown.length;
           return (
@@ -133,7 +143,7 @@ export function MonthView() {
                 }
               }}
               onDragOver={(e) => {
-                if (!isTodoDrag(e)) return;
+                if (!isDateDrop(e)) return;
                 e.preventDefault();
                 setDragOver(iso);
               }}
@@ -171,6 +181,17 @@ export function MonthView() {
                   <span className="ml-auto hidden text-[10px] tabular-nums text-ink-2 sm:inline">{items.length + external.length}</span>
                 )}
               </div>
+              {/* 종일 일정(직접 등록 + 외부 캘린더): 날짜 바로 아래 칩 / 모바일은 색 막대 */}
+              {allDay.length > 0 && (
+                <>
+                  <AllDaySummary items={allDay} className="mb-0.5 hidden px-0.5 sm:flex" />
+                  <span
+                    aria-label={`종일 일정 ${allDay.length}건`}
+                    className="mx-auto mb-0.5 block h-1 w-4/5 rounded-full sm:hidden"
+                    style={{ background: allDay[0].color }}
+                  />
+                </>
+              )}
               {/* 모바일: 칸이 좁아 제목 대신 색상 점으로 개수 표시 (외부 일정은 네모 점) */}
               {items.length + external.length > 0 && (
                 <div
@@ -187,7 +208,12 @@ export function MonthView() {
                 </div>
               )}
               <ul className="hidden min-h-0 min-w-0 space-y-0.5 sm:block">
-                {items.slice(0, MAX_ITEMS).map((t) => (
+                {items.slice(0, MAX_ITEMS).map((t) =>
+                  isMultiDay(t) ? (
+                    <li key={t.id}>
+                      <RangeBar todo={t} iso={iso} bleedLeft="-ml-1.5" bleedRight="-mr-1.5" />
+                    </li>
+                  ) : (
                   <li
                     key={t.id}
                     draggable
@@ -202,14 +228,19 @@ export function MonthView() {
                       setSelectedDate(iso);
                       selectTodo(t.id);
                     }}
-                    title={t.title}
-                    className="flex min-w-0 items-center gap-1 truncate rounded-md px-1 py-px text-[11px] hover:bg-white/80"
+                    title={`${t.title}${t.repeat === "none" ? " · 오른쪽 끝을 다른 날짜로 끌면 기간 설정" : ""}`}
+                    className={cn(
+                      "group/item relative flex min-w-0 items-center gap-1 truncate rounded-md px-1 py-px text-[11px] hover:bg-white/80",
+                      selectedTodoId === t.id && iso === selectedDate && "bg-white/80 ring-1 ring-apple-blue/40",
+                    )}
                   >
                     <span className={cn("size-1.5 shrink-0 rounded-full", styleOf(t.category).dot)} />
                     {t.start_time && <span className="shrink-0 font-semibold tabular-nums">{shortTime(t.start_time)}</span>}
                     <span className={cn("truncate", isDoneOn(t, iso) && "text-ink-2 line-through")}>{t.title}</span>
+                    <EndHandle todo={t} className={styleOf(t.category).text} />
                   </li>
-                ))}
+                  ),
+                )}
                 {externalShown.map((e) => (
                   <li key={e.id} className="px-1 py-px">
                     <ExternalEventRow event={e} color={sourceColors.get(e.sourceId)} />

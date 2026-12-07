@@ -42,7 +42,8 @@ export function eventTooltip(e: CalendarEvent, sourceName?: string) {
 
 /** 일간/주간 보드 상단: 선택 날짜의 외부 일정 칩 (읽기 전용) */
 export function ExternalEventStrip({ date }: { date: string }) {
-  const events = useExternalEvents(date);
+  // 종일 일정은 날짜 옆 종일 칩(AllDayInline)에 표시하므로 시간 지정 일정만
+  const events = useExternalEvents(date).filter((e) => !e.allDay);
   const colors = useSourceColors();
   const sources = useCalendar((s) => s.sources);
   const setOpen = useCalendar((s) => s.setModalOpen);

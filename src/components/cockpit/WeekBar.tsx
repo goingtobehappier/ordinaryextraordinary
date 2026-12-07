@@ -6,7 +6,9 @@ import { useCockpit } from "@/store/cockpit";
 import {
   WEEKDAY_KO,
   addDays,
+  daysBetween,
   isDoneOn,
+  isMultiDay,
   occursOn,
   parseISODate,
   shortTime,
@@ -14,7 +16,7 @@ import {
   todayISO,
   weekDates,
 } from "@/lib/date";
-import { isTodoDrag, readTodoDrag, readTodoDragDate } from "@/lib/dnd";
+import { isTodoDrag, isTodoEndDrag, readTodoDrag, readTodoDragDate, readTodoEndDrag } from "@/lib/dnd";
 import { DEADLINE_SLOT, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
@@ -24,27 +26,46 @@ import { HolidayBadge } from "./HolidayBadge";
 import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
-import { allDayChipStyle } from "./AllDayBanner";
-import { coversDate, useAllDay } from "@/store/allDay";
+import { AllDaySummary, useAllDayItemsByDate } from "./AllDayBanner";
+import { RangeBar, byRangeOrder } from "./RangeBar";
 
 const byTime = (a: Todo, b: Todo) =>
   (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999);
 
+/** 할 일 본문 또는 기간 업무의 종료일 핸들을 끌고 있는지 (주간·월간 칸 drop 대상) */
+export const isDateDrop = (e: React.DragEvent) => isTodoDrag(e) || isTodoEndDrag(e);
+
 /**
  * 드롭된 할 일을 해당 날짜로 이동 (목록·이동 필요 목록 어디서 왔든).
- * 단일 일정은 같은 id의 날짜만 UPDATE, 반복 일정은 끌어온 회차 기준으로 범위 선택 창
+ * 단일 일정은 같은 id의 날짜만 UPDATE, 반복 일정은 끌어온 회차 기준으로 범위 선택 창.
+ * 기간 업무: 본문은 끌어온 날짜와의 차이만큼 기간 전체를 옮기고, 종료일 핸들은 종료일만 바꿈
  */
 export function useDropToDate() {
   const scheduleTodo = useCockpit((s) => s.scheduleTodo);
+  const setTodoRange = useCockpit((s) => s.setTodoRange);
   return (e: React.DragEvent, iso: string) => {
+    const { todos, overdue, selectedDate } = useCockpit.getState();
+    const find = (id: string) => todos.find((t) => t.id === id) ?? overdue.find((t) => t.id === id);
+    const endId = readTodoEndDrag(e);
+    if (endId) {
+      e.preventDefault();
+      const todo = find(endId);
+      if (todo) void setTodoRange(todo, todo.date, iso);
+      return;
+    }
     const id = readTodoDrag(e);
     if (!id) return;
     e.preventDefault();
-    const { todos, overdue, selectedDate } = useCockpit.getState();
-    const todo = todos.find((t) => t.id === id) ?? overdue.find((t) => t.id === id);
+    const todo = find(id);
     if (!todo) return;
-    const occDate = todo.repeat === "none" ? todo.date : (readTodoDragDate(e) ?? selectedDate);
-    void scheduleTodo(todo, occDate, { date: iso });
+    const from = readTodoDragDate(e);
+    if (todo.repeat === "none") {
+      // 기간 업무의 둘째 날 이후를 끌었으면 그 차이만큼만 시작일을 옮김 (길이 유지)
+      const target = isMultiDay(todo) && from ? addDays(todo.date, daysBetween(from, iso)) : iso;
+      void scheduleTodo(todo, todo.date, { date: target });
+      return;
+    }
+    void scheduleTodo(todo, from ?? selectedDate, { date: iso });
   };
 }
 
@@ -58,7 +79,7 @@ export function WeekBar() {
   const [dragOver, setDragOver] = useState<string | null>(null);
   const externalOn = useExternalEventsByDate();
   const sourceColors = useSourceColors();
-  const allDayEvents = useAllDay((s) => s.events);
+  const allDayOn = useAllDayItemsByDate();
   // 1차 태그 필터 — 일간·주간 공용(activeCategories): 주간 카드와 아래 목록·타임블록이 함께 걸러짐
   const storedFilter = useCockpit((s) => s.activeCategories);
   const toggleFilter = useCockpit((s) => s.toggleCategory);
@@ -104,13 +125,16 @@ export function WeekBar() {
           const done = items.filter((t) => isDoneOn(t, iso)).length;
           const dueCount = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
           // 칸에 보이는 일정: 완료 숨김이 켜져 있으면 남은 일만 (진행률은 전체 기준)
-          const timedItems = items.filter((t) => t.start_time && !(hideCompleted && isDoneOn(t, iso)));
+          // 기간 업무는 카드를 가로지르는 막대로 따로 표시 (최대 1줄)
+          const ranges = items.filter((t) => isMultiDay(t) && !(hideCompleted && isDoneOn(t, iso))).sort(byRangeOrder);
+          const timedItems = items.filter((t) => t.start_time && !isMultiDay(t) && !(hideCompleted && isDoneOn(t, iso)));
           const shownCount = hideCompleted ? items.length - done : items.length;
           // 태그 필터 중에는 태그가 없는 외부 캘린더 일정은 숨김
-          const external = filtering ? [] : externalOn(iso);
-          const allDay = allDayEvents.filter((e) => coversDate(e, iso));
-          // 종일 일정 칩이 있으면 일정 줄을 1줄로 줄여 카드 높이 유지
-          const rows = allDay.length ? 1 : 2;
+          // 종일 외부 일정(성탄절 등)은 종일 칩으로 표시
+          const external = filtering ? [] : externalOn(iso).filter((e) => !e.allDay);
+          const allDay = allDayOn(iso);
+          // 종일 칩·기간 막대가 있으면 일정 줄을 줄여 카드 높이 유지
+          const rows = Math.max(0, 2 - (allDay.length ? 1 : 0) - (ranges.length ? 1 : 0));
           // 할 일을 먼저 채우고 남는 칸에 외부 일정
           const externalShown = external.slice(0, Math.max(0, rows - Math.min(timedItems.length, rows)));
           const selected = iso === selectedDate;
@@ -122,7 +146,7 @@ export function WeekBar() {
               key={iso}
               onClick={() => setSelectedDate(iso)}
               onDragOver={(e) => {
-                if (!isTodoDrag(e)) return;
+                if (!isDateDrop(e)) return;
                 e.preventDefault();
                 setDragOver(iso);
               }}
@@ -183,22 +207,24 @@ export function WeekBar() {
                 )}
               </div>
 
-              {/* 종일 일정(연차·휴가·여행): 첫 일정을 칩으로, 나머지는 +N (모바일·PC 공통) */}
-              {allDay.length > 0 && (
-                <div className="mt-1 flex min-w-0 items-center gap-0.5" title={allDay.map((e) => `${e.emoji} ${e.title}`).join("\n")}>
-                  <span
-                    className={cn(
-                      "flex min-w-0 items-center gap-0.5 rounded-md border px-1 py-px text-[10px] font-semibold leading-tight md:text-[11px]",
-                      selected && "border-white/30 bg-white/20 text-white",
-                    )}
-                    style={selected ? undefined : allDayChipStyle(allDay[0].color)}
-                  >
-                    <span aria-hidden className="shrink-0">{allDay[0].emoji}</span>
-                    <span className="min-w-0 truncate">{allDay[0].title}</span>
-                  </span>
-                  {allDay.length > 1 && (
+              {/* 종일 일정(연차·휴가·외부 캘린더의 성탄절 등): 첫 일정을 칩으로, 나머지는 +N (모바일·PC 공통) */}
+              <AllDaySummary items={allDay} inverted={selected} className="mt-1" />
+
+              {/* 기간 업무: 카드 사이를 잇는 막대 (첫 번째만, 나머지는 +N) */}
+              {ranges.length > 0 && (
+                <div className="mt-1 flex min-w-0 items-center gap-0.5 max-md:hidden">
+                  <div className="min-w-0 flex-1">
+                    <RangeBar
+                      todo={ranges[0]}
+                      iso={iso}
+                      inverted={selected}
+                      bleedLeft="-ml-1.5 sm:-ml-2 md:-ml-3"
+                      bleedRight="-mr-1.5 sm:-mr-2 md:-mr-3"
+                    />
+                  </div>
+                  {ranges.length > 1 && (
                     <span className={cn("shrink-0 text-[10px] font-semibold", selected ? "text-white/80" : "text-ink-2")}>
-                      +{allDay.length - 1}
+                      +{ranges.length - 1}
                     </span>
                   )}
                 </div>
@@ -223,9 +249,11 @@ export function WeekBar() {
                     외부 일정 {external.length}건
                   </div>
                 )}
-                {shownCount - Math.min(timedItems.length, rows) > 0 && (
+                {shownCount - Math.min(timedItems.length, rows) - Math.min(ranges.length, 1) > 0 && (
                   <div className={cn("truncate text-[10px]", selected ? "text-white/70" : "text-ink-2")}>
-                    {timedItems.length > rows ? `+${shownCount - rows}건` : `시간 미지정 ${shownCount - timedItems.length}건`}
+                    {timedItems.length > rows
+                      ? `+${shownCount - rows - Math.min(ranges.length, 1)}건`
+                      : `시간 미지정 ${shownCount - timedItems.length - ranges.length}건`}
                   </div>
                 )}
               </div>

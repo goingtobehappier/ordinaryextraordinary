@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/todoDetails";
 import { DETAIL_REMOTE_EVENT, type RemoteDetail } from "@/hooks/useRealtimeSync";
 import { isTodoDeleted, useCockpit } from "@/store/cockpit";
 import { useDebouncedCallback } from "@/hooks/useDebouncedCallback";
-import { formatLong, isCarryOver, isDoneOn, occurrenceDate, occursOn, shortTime } from "@/lib/date";
+import { addDays, daysBetween, formatLong, isCarryOver, isDoneOn, occurrenceDate, occursOn, rangeLength, shortTime } from "@/lib/date";
 import { REPEAT_LABEL, REPEATS, type Repeat, type Subtask, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
@@ -47,6 +47,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
   const updateTodo = useCockpit((s) => s.updateTodo);
   const moveTodoToDate = useCockpit((s) => s.moveTodoToDate);
   const scheduleTodo = useCockpit((s) => s.scheduleTodo);
+  const setTodoRange = useCockpit((s) => s.setTodoRange);
   const deleteTodo = useCockpit((s) => s.deleteTodo);
   const toggleDone = useCockpit((s) => s.toggleDone);
   const closeCombo = useCockpit((s) => s.shortcuts.closeDetail);
@@ -217,23 +218,30 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     if (tags.join() !== todo.tags.join()) void updateTodo(todo.id, { tags });
   }
 
-  function commitTime(field: "start_time" | "end_time", input: HTMLInputElement) {
-    const v = input.value || null;
-    if (shortTime(v) === shortTime(todo[field])) return;
+  /** 시간 변경 저장. 잘못된 범위면 false (입력칸을 원래 값으로 되돌림) */
+  function commitTime(field: "start_time" | "end_time", raw: string): boolean {
+    const v = raw || null;
+    if (shortTime(v) === shortTime(todo[field])) return true;
     const other = field === "start_time" ? todo.end_time : todo.start_time;
     const [s, e] = field === "start_time" ? [v, other] : [other, v];
-    if (s && e && shortTime(e) <= shortTime(s)) {
-      // 잘못된 범위는 되돌림 (DB 제약 위반 방지)
-      input.value = shortTime(todo[field]);
-      return;
-    }
+    // 잘못된 범위는 저장하지 않음 (DB 제약 위반 방지)
+    if (s && e && shortTime(e) <= shortTime(s)) return false;
     // 오늘 목록에 함께 보이던 지난 미완료 항목에 시간을 지정하면 오늘 날짜로 이동
     if (v && isCarryOver(todo, selectedDate)) void moveTodoToDate(todo, selectedDate, { [field]: v });
-    else {
-      // 반복 일정은 범위 선택(이번 일정만 / 모든 반복 일정). 입력칸은 선택 결과가 반영될 때까지 원래 값으로
-      if (todo.repeat !== "none") input.value = shortTime(todo[field]);
-      void scheduleTodo(todo, occursOn(todo, selectedDate) ? selectedDate : todo.date, { [field]: v });
-    }
+    // 반복 일정은 범위 선택(이번 일정만 / 모든 반복 일정). 입력칸은 선택 결과가 반영될 때까지 원래 값으로
+    else void scheduleTodo(todo, occursOn(todo, selectedDate) ? selectedDate : todo.date, { [field]: v });
+    return todo.repeat === "none";
+  }
+
+  /** 시작일 변경: 기간 업무는 길이를 유지한 채 이동 */
+  function commitStartDate(v: string) {
+    if (!v || v === todo.date) return;
+    const end = todo.end_date ? addDays(todo.end_date, daysBetween(todo.date, v)) : null;
+    void setTodoRange(todo, v, end);
+  }
+
+  function commitEndDate(v: string) {
+    void setTodoRange(todo, todo.date, v || null);
   }
 
   // 단일 일정은 원래 날짜 기준으로 완료 표시·기록
@@ -344,24 +352,49 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
                 </option>
               ))}
             </select>
-            <span className="whitespace-nowrap rounded-md bg-black/5 px-2 py-1">{formatLong(todo.date)} 시작</span>
+            {todo.repeat === "none" ? (
+              // 단일 업무: 시작일 ~ 종료일(선택). 종료일을 비우면 하루짜리
+              <label
+                className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5"
+                title={todo.end_date ? `기간 업무 · ${rangeLength(todo)}일` : "종료일을 지정하면 기간 업무가 됩니다"}
+              >
+                <CalendarDays className="size-3 shrink-0" />
+                <DateField value={todo.date} onCommit={commitStartDate} required aria-label="시작일" />
+                ~
+                <DateField
+                  value={todo.end_date ?? ""}
+                  min={addDays(todo.date, 1)}
+                  onCommit={commitEndDate}
+                  aria-label="종료일 (선택, 기간 업무)"
+                />
+                {todo.end_date && (
+                  <button
+                    type="button"
+                    onClick={() => commitEndDate("")}
+                    className="rounded px-0.5 hover:bg-black/10"
+                    aria-label="종료일 지우기 (하루짜리로)"
+                    title="종료일 지우기"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </label>
+            ) : (
+              <span className="whitespace-nowrap rounded-md bg-black/5 px-2 py-1">{formatLong(todo.date)} 시작</span>
+            )}
             <label className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5">
               <Clock className="size-3" />
-              <input
-                key={`start-${todo.start_time}`}
-                type="time"
-                defaultValue={shortTime(todo.start_time)}
-                onBlur={(e) => commitTime("start_time", e.currentTarget)}
-                className="bg-transparent tabular-nums outline-none"
+              <TimeField
+                value={shortTime(todo.start_time)}
+                live={todo.repeat === "none"}
+                onCommit={(v) => commitTime("start_time", v)}
                 aria-label="시작 시간"
               />
               –
-              <input
-                key={`end-${todo.end_time}`}
-                type="time"
-                defaultValue={shortTime(todo.end_time)}
-                onBlur={(e) => commitTime("end_time", e.currentTarget)}
-                className="bg-transparent tabular-nums outline-none"
+              <TimeField
+                value={shortTime(todo.end_time)}
+                live={todo.repeat === "none"}
+                onCommit={(v) => commitTime("end_time", v)}
                 aria-label="종료 시간"
               />
             </label>
@@ -465,6 +498,102 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
         </div>
       </div>
     </GlassPanel>
+  );
+}
+
+/**
+ * 시간 입력칸: 값을 바꾸면 잠시 뒤 바로 저장(live, 단일 업무) · 포커스를 잃거나 Enter면 즉시 저장.
+ * 편집 중에는 바깥 값으로 덮어쓰지 않아 저장 후에도 커서가 유지됨. 저장이 거부되면 원래 값으로
+ */
+function TimeField({
+  value,
+  live,
+  onCommit,
+  ...rest
+}: {
+  value: string;
+  live: boolean;
+  onCommit: (v: string) => boolean;
+  "aria-label": string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [synced, setSynced] = useState(value);
+  const [focused, setFocused] = useState(false);
+  if (value !== synced && !focused) {
+    setSynced(value);
+    setDraft(value);
+  }
+  const commit = (v: string) => {
+    if (!onCommit(v)) setDraft(value);
+  };
+  const saver = useDebouncedCallback(commit, 700);
+  return (
+    <input
+      type="time"
+      value={draft}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        // 입력이 끝난 값(HH:MM)일 때만 실시간 저장
+        if (live && /^\d{2}:\d{2}$/.test(e.target.value)) saver.call(e.target.value);
+      }}
+      onBlur={(e) => {
+        setFocused(false);
+        if (saver.isPending()) saver.flush();
+        else commit(e.currentTarget.value);
+        setSynced(value);
+      }}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      className="bg-transparent tabular-nums outline-none"
+      {...rest}
+    />
+  );
+}
+
+/** 날짜 입력칸: 달력에서 고르면 바로 저장, 직접 입력은 포커스를 잃거나 Enter면 저장 */
+function DateField({
+  value,
+  min,
+  required = false,
+  onCommit,
+  ...rest
+}: {
+  value: string;
+  min?: string;
+  required?: boolean;
+  onCommit: (v: string) => void;
+  "aria-label": string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [synced, setSynced] = useState(value);
+  if (value !== synced) {
+    setSynced(value);
+    setDraft(value);
+  }
+  const commit = (v: string) => {
+    if (v === value) return;
+    if ((required && !v) || (v && min && v < min)) {
+      setDraft(value);
+      return;
+    }
+    onCommit(v);
+  };
+  return (
+    <input
+      type="date"
+      value={draft}
+      min={min}
+      required={required}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        // 달력 선택(완성된 날짜)은 바로 반영. 연도를 한 자리씩 입력하는 중간값(0002-…)은 무시
+        if (/^(19|20|21)\d{2}-\d{2}-\d{2}$/.test(e.target.value)) commit(e.target.value);
+      }}
+      onBlur={(e) => commit(e.currentTarget.value)}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      className="w-[112px] bg-transparent tabular-nums outline-none"
+      {...rest}
+    />
   );
 }
 

@@ -13,6 +13,8 @@ create table if not exists public.todos (
   category        text not null default '업무'
                   constraint todos_category_len check (char_length(btrim(category)) between 1 and 10),
   date            date not null,
+  -- 기간 업무의 종료일(포함). null = 하루짜리 (019 마이그레이션)
+  end_date        date,
   start_time      time,
   end_time        time,
   tags            text[] not null default array['기타업무']

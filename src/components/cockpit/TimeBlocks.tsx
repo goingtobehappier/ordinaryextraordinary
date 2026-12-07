@@ -5,7 +5,7 @@ import { Check, Trash2, Utensils } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { useLunch } from "@/store/lunch";
 import { useAllDay, coversDate } from "@/store/allDay";
-import { clockLabel, isDoneOn, minutesToTime, timeToMinutes, todayISO, weekdayIndex } from "@/lib/date";
+import { clockLabel, isDoneOn, isMultiDay, minutesToTime, occursOn, rangeLabel, timeToMinutes, todayISO, weekdayIndex } from "@/lib/date";
 import { getKoreanHoliday } from "@/lib/holidays";
 import { isTodoDrag, readTodoDrag, readTodoDragDate } from "@/lib/dnd";
 import { type Todo } from "@/lib/types";
@@ -13,6 +13,7 @@ import { useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { AlarmToggle } from "./AlarmToggle";
+import { allDayChipStyle, allDayItemTooltip, useAllDayItemsByDate } from "./AllDayBanner";
 
 /** 표시 범위: 09:00 ~ 20:00 (11칸). 범위 밖 일정은 가장자리에 붙여 표시 */
 const DAY_START = 9 * 60;
@@ -125,6 +126,9 @@ export function TimeBlocks({
   const lunchAutoOff: "weekend" | "holiday" | "allDay" | null =
     weekdayIndex(date) >= 5 ? "weekend" : holiday ? "holiday" : hasAllDay ? "allDay" : null;
   const lunchHidden = lunchSkipped || lunchAutoOff !== null;
+  // 종일 줄: 종일 일정(직접 등록·외부 캘린더) + 시간 없는 기간 업무
+  const allDayItems = useAllDayItemsByDate()(date);
+  const untimedRanges = todos.filter((t) => isMultiDay(t) && !t.start_time);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -226,7 +230,13 @@ export function TimeBlocks({
     // 새 항목·임시 id를 만들지 않고 기존 todo.id의 시간(이월 항목이면 날짜까지)만 UPDATE
     // 단일 일정의 기준 날짜는 원래 날짜 → 지난 미완료 항목은 시간 지정과 함께 이 날짜로 이동
     const occDate = todo.repeat === "none" ? todo.date : (readTodoDragDate(e) ?? date);
-    void scheduleTodo(todo, occDate, { date, start_time: minutesToTime(s), end_time: minutesToTime(s + dur) });
+    // 기간 업무를 기간 안의 날짜에 놓으면 날짜는 그대로 두고 시간만 지정
+    const keepDate = isMultiDay(todo) && date >= todo.date && occursOn(todo, date);
+    void scheduleTodo(todo, occDate, {
+      ...(keepDate ? {} : { date }),
+      start_time: minutesToTime(s),
+      end_time: minutesToTime(s + dur),
+    });
     if (todo.repeat === "none") selectTodo(id);
   }
 
@@ -351,6 +361,39 @@ export function TimeBlocks({
           배분 {Math.floor(totalMinutes / 60)}시간 {totalMinutes % 60}분
         </span>
       </div>
+      {allDayItems.length + untimedRanges.length > 0 && (
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto px-3 pb-1.5 scroll-thin" aria-label="종일">
+          <span className="w-10 shrink-0 pr-1 text-right text-[10px] font-medium text-ink-2">종일</span>
+          {allDayItems.map((it) => (
+            <span
+              key={it.key}
+              title={allDayItemTooltip(it)}
+              className="flex h-6 max-w-[180px] shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold"
+              style={allDayChipStyle(it.color)}
+            >
+              {it.emoji && <span aria-hidden>{it.emoji}</span>}
+              <span className="truncate">{it.title}</span>
+            </span>
+          ))}
+          {untimedRanges.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => selectTodo(selectedTodoId === t.id ? null : t.id)}
+              title={`${t.title} · ${rangeLabel(t)} · 목록에서 끌어다 놓으면 시간 지정`}
+              className={cn(
+                "flex h-6 max-w-[200px] shrink-0 items-center gap-1 rounded-md border border-l-[3px] px-2 text-[11px] font-semibold",
+                styleOf(t.category).block,
+                isDoneOn(t, date) && "opacity-50 line-through",
+                selectedTodoId === t.id && "ring-2 ring-apple-blue/50",
+              )}
+            >
+              <span className="truncate">{t.title}</span>
+              <span className="shrink-0 font-medium tabular-nums opacity-70">{rangeLabel(t)}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div
         ref={scrollRef}
         onDragOver={onDragOver}
