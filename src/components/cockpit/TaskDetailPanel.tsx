@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/todoDetails";
 import { DETAIL_REMOTE_EVENT, type RemoteDetail } from "@/hooks/useRealtimeSync";
@@ -50,6 +50,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
   const setTodoRange = useCockpit((s) => s.setTodoRange);
   const deleteTodo = useCockpit((s) => s.deleteTodo);
   const toggleDone = useCockpit((s) => s.toggleDone);
+  const skipOccurrence = useCockpit((s) => s.skipOccurrence);
   const closeCombo = useCockpit((s) => s.shortcuts.closeDetail);
 
   const setError = useCockpit((s) => s.setError);
@@ -63,6 +64,8 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
   const [title, setTitle] = useState(todo.title);
   const [tagsRaw, setTagsRaw] = useState(todo.tags.join(", "));
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmSkip, setConfirmSkip] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const loaded = loadState === "ready";
 
   // 제목·태그가 바깥(다른 기기 Realtime 등)에서 바뀌면 입력값도 맞춤
@@ -248,6 +251,19 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
   const doneDate = occurrenceDate(todo, selectedDate);
   const done = isDoneOn(todo, doneDate);
   const subDone = subtasks.filter((s) => s.done).length;
+  // 이번 회차 건너뛰기: 선택한 날짜가 실제 반복 회차일 때만
+  const skipDate = todo.repeat !== "none" && occursOn(todo, selectedDate) ? selectedDate : null;
+
+  async function runSkip() {
+    if (!skipDate || skipping) return;
+    setSkipping(true);
+    const ok = await skipOccurrence(todo, skipDate);
+    // 성공하면 패널이 닫힘. 실패 시에만 확인 상태를 풀어 다시 시도할 수 있게 함
+    if (!ok) {
+      setSkipping(false);
+      setConfirmSkip(false);
+    }
+  }
 
   return (
     <GlassPanel
@@ -413,6 +429,34 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
                 ))}
               </select>
             </label>
+            {skipDate &&
+              (confirmSkip ? (
+                <span className="flex items-center gap-1 rounded-md bg-black/5 py-0.5 pl-2 pr-0.5" role="group" aria-label="이번 회차 건너뛰기 확인">
+                  <span className="whitespace-nowrap text-ink">{formatLong(skipDate)} 회차만 건너뛸까요?</span>
+                  <GlassButton
+                    variant="primary"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => void runSkip()}
+                    disabled={skipping}
+                    autoFocus
+                  >
+                    {skipping ? <Loader2 className="size-3 animate-spin" /> : "건너뛰기"}
+                  </GlassButton>
+                  <GlassButton className="h-6 px-2 text-xs" onClick={() => setConfirmSkip(false)} disabled={skipping}>
+                    취소
+                  </GlassButton>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmSkip(true)}
+                  className="flex items-center gap-1 whitespace-nowrap rounded-md bg-black/5 px-2 py-1 font-medium text-ink transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue/50"
+                  title={`${formatLong(skipDate)} 회차만 제외합니다. 반복 규칙과 다른 날짜의 일정은 그대로 남습니다.`}
+                >
+                  <SkipForward className="size-3" />
+                  이번 회차 건너뛰기
+                </button>
+              ))}
             <GlassInput
               value={tagsRaw}
               onChange={(e) => setTagsRaw(e.target.value)}

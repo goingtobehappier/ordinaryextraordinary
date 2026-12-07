@@ -255,6 +255,11 @@ type CockpitState = {
   resolveRepeatPrompt: (scope: RepeatScope | null) => Promise<void>;
   rescheduleRepeat: (todo: Todo, occDate: string, change: ScheduleChange, scope: RepeatScope) => Promise<void>;
   toggleDone: (todo: Todo, date: string) => Promise<void>;
+  /**
+   * 반복 일정의 한 회차만 건너뛰기: 마스터 행의 skipped_dates에 회차 날짜를 기록 (규칙·다른 회차는 그대로).
+   * 성공하면 true. 해당 날짜에 발생하지 않는 회차거나 단일 일정이면 아무것도 하지 않고 false
+   */
+  skipOccurrence: (todo: Todo, occDate: string) => Promise<boolean>;
   clearError: () => void;
 
   /** Realtime: 다른 기기에서 추가·수정된 할 일을 반영 (로드 범위 밖이면 목록에서 제외) */
@@ -804,6 +809,17 @@ export const useCockpit = create<CockpitState>()(
           ? todo.completed_dates.filter((d) => d !== key)
           : [...todo.completed_dates, key];
         await get().updateTodo(todo.id, { completed_dates });
+      },
+
+      skipOccurrence: async (todo, occDate) => {
+        if (todo.repeat === "none" || !occursOn(todo, occDate)) return false;
+        const ok = await get().updateTodo(todo.id, {
+          skipped_dates: [...new Set([...todo.skipped_dates, occDate])].sort(),
+          // 건너뛴 회차의 완료 기록은 남기지 않음
+          completed_dates: todo.completed_dates.filter((d) => d !== occDate),
+        });
+        if (ok) set((s) => ({ selectedTodoId: s.selectedTodoId === todo.id ? null : s.selectedTodoId }));
+        return ok;
       },
 
       clearError: () => set({ error: null }),
