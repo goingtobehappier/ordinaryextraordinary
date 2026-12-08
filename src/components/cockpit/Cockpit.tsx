@@ -12,6 +12,7 @@ import { cn } from "@/lib/cn";
 import { useAssistant } from "@/store/assistant";
 import { AssistantChat } from "./AssistantChat";
 import { MobileManagerScreen, MobileTabBar } from "./MobileTabBar";
+import { MobileMonthScreen } from "./MobileMonthScreen";
 import { addDays, monthGrid, startOfWeek, todayISO } from "@/lib/date";
 import type { CockpitUser } from "@/lib/types";
 import { GlassPanel } from "@/components/ui/Glass";
@@ -173,21 +174,24 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   // PC·태블릿: 우측 메모 패널 ↔ O.E. Buddy 교체 / 모바일: 하단 탭으로 전환
   const assistantOpen = useAssistant((s) => s.open) && !isMobile;
   const managerActive = isMobile && mobileTab === "manager";
+  // 모바일 월간 탭: 본문 대신 달력 화면 (보기 상태 view는 건드리지 않음)
+  const monthActive = isMobile && mobileTab === "month";
+  const monthRange = view === "month" || monthActive;
 
   // 모바일(앱) 접속 시 기본 보기는 일간 — 좁은 화면에서 한 날짜에 집중 (접속 후 보기 전환은 자유)
   useEffect(() => {
     if (isMobileNow() && useCockpit.getState().view !== "day") useCockpit.getState().setView("day");
   }, []);
 
-  // 보기에 맞는 범위만 불러오기 (일간/주간 = 해당 주, 월간 = 6주 그리드)
+  // 보기에 맞는 범위만 불러오기 (일간/주간 = 해당 주, 월간·모바일 월간 탭 = 6주 그리드)
   const [rangeStart, rangeEnd] = useMemo(() => {
-    if (view === "month") {
+    if (monthRange) {
       const grid = monthGrid(selectedDate);
       return [grid[0], grid[grid.length - 1]];
     }
     const start = startOfWeek(selectedDate);
     return [start, addDays(start, 6)];
-  }, [view, selectedDate]);
+  }, [monthRange, selectedDate]);
 
   // 할 일: 보이는 범위 + 기준 날짜 앞뒤 2개월을 캐시. 날짜·월·주를 옮겨 캐시 밖으로 나가면 빠진 구간만 추가 조회
   // (같은 주 안에서 달이 바뀌는 경우도 잡도록 기준 월도 의존성에 포함)
@@ -285,7 +289,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
     <div
       className={cn(
         "flex min-h-dvh flex-col gap-3 p-3 pb-[calc(72px+env(safe-area-inset-bottom))] sm:gap-4 sm:p-4 sm:pb-[calc(76px+env(safe-area-inset-bottom))] md:pb-24 lg:h-dvh lg:min-h-[720px] lg:gap-5 lg:p-5 print:block print:h-auto print:min-h-0 print:p-0",
-        managerActive && "hidden",
+        (managerActive || monthActive) && "hidden",
       )}
     >
       <Header user={user} />
@@ -351,6 +355,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       {isMobile && (
         <>
           <MobileManagerScreen active={managerActive} />
+          {monthActive && <MobileMonthScreen />}
           <MobileTabBar />
         </>
       )}

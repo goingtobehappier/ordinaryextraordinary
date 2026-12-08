@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarClock, Newspaper } from "lucide-react";
+import { CalendarClock, CalendarDays } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { BrandMark } from "@/components/ui/Brand";
 import { ASSISTANT_NAME, useAssistant, type MobileTab } from "@/store/assistant";
 import { AssistantChat } from "./AssistantChat";
-import { useRouter, usePathname } from "next/navigation";
 
 /** 하단 탭 바 높이(px, safe-area 제외) — 본문 하단 여백과 맞춤 */
 export const TAB_BAR_HEIGHT = 56;
@@ -50,18 +49,16 @@ export function MobileManagerScreen({ active }: { active: boolean }) {
   );
 }
 
-const TABS: { id: MobileTab | "newsletter"; label: string; isRoute?: boolean; path?: string }[] = [
+const TABS: { id: MobileTab; label: string; Icon?: typeof CalendarClock }[] = [
   { id: "manager", label: ASSISTANT_NAME },
-  { id: "timeblock", label: "타임블록" },
-  { id: "newsletter", label: "뉴스레터", isRoute: true, path: "/newsletter" },
+  { id: "timeblock", label: "타임블록", Icon: CalendarClock },
+  { id: "month", label: "월간", Icon: CalendarDays },
 ];
 
-/** 모바일(< md) 하단 3탭: O.E. Buddy / 타임블록 / 뉴스레터. 키보드가 열려 있으면 숨겨 입력 영역을 확보 */
+/** 모바일(< md) 하단 3탭: O.E. Buddy / 타임블록 / 월간. 키보드가 열려 있으면 숨겨 입력 영역을 확보 */
 export function MobileTabBar() {
   const tab = useAssistant((s) => s.mobileTab);
   const setTab = useAssistant((s) => s.setMobileTab);
-  const router = useRouter();
-  const pathname = usePathname();
   const vv = useVisualViewport();
   if (vv?.keyboard) return null;
 
@@ -72,55 +69,36 @@ export function MobileTabBar() {
       data-keep-selection
     >
       <div role="tablist" className="grid grid-cols-3" style={{ height: TAB_BAR_HEIGHT }}>
-        {TABS.map((t) => {
-          const selected = t.isRoute ? pathname?.startsWith(t.path || "") : tab === t.id;
+        {TABS.map(({ id, label, Icon }) => {
+          const selected = tab === id;
           return (
             <button
-              key={t.id}
+              key={id}
               type="button"
               role="tab"
               aria-selected={selected}
-              data-tour={t.id === "manager" ? "buddy-tab" : undefined}
-              onClick={() => {
-                if (t.isRoute && t.path) {
-                  router.push(t.path);
-                } else {
-                  // 다른 탭을 누를 때 뉴스레터 페이지에 있었다면 메인으로 이동하거나 탭 상태 변경
-                  if (pathname?.startsWith("/newsletter")) {
-                    router.push("/");
-                  }
-                  setTab(t.id as MobileTab);
-                }
-              }}
+              data-tour={id === "manager" ? "buddy-tab" : undefined}
+              onClick={() => setTab(id)}
               className={cn(
                 "flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#262626]/30",
                 selected ? "text-[#262626]" : "text-ink-2",
               )}
             >
-              {t.id === "manager" ? (
+              {Icon ? (
+                <span
+                  className={cn(
+                    "flex h-6 w-8 items-center justify-center rounded-md transition-colors",
+                    selected ? "bg-[#262626] text-white" : "text-ink-2",
+                  )}
+                >
+                  <Icon className="size-4" />
+                </span>
+              ) : (
                 <span className="flex h-6 w-8 items-center justify-center">
                   <BrandMark className={cn("size-6 transition-[opacity,filter]", !selected && "opacity-45 grayscale")} />
                 </span>
-              ) : t.id === "timeblock" ? (
-                <span
-                  className={cn(
-                    "flex h-6 w-8 items-center justify-center rounded-md transition-colors",
-                    selected ? "bg-[#262626] text-white" : "text-ink-2",
-                  )}
-                >
-                  <CalendarClock className="size-4" />
-                </span>
-              ) : (
-                <span
-                  className={cn(
-                    "flex h-6 w-8 items-center justify-center rounded-md transition-colors",
-                    selected ? "bg-[#262626] text-white" : "text-ink-2",
-                  )}
-                >
-                  <Newspaper className="size-4" />
-                </span>
               )}
-              {t.label}
+              {label}
             </button>
           );
         })}

@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Flag, Loader2 } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import {
   WEEKDAY_KO,
+  formatLong,
   isDoneOn,
   isMultiDay,
   monthGrid,
@@ -31,8 +32,11 @@ import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./Ex
 
 const MAX_ITEMS = 3;
 
-/** 월간 보기: 클릭 = 날짜 선택(우측 과업 리스트·노트 연동, 선택 유지), 더블클릭 = 일간 보기로 열기 */
-export function MonthView() {
+/**
+ * 월간 보기: 클릭 = 날짜 선택(우측 과업 리스트·노트 연동, 선택 유지), 더블클릭 = 일간 보기로 열기
+ * onPickDate가 있으면(모바일 월간 탭) 클릭·Enter 모두 날짜를 고른 뒤 onPickDate 호출 (일간 보기 전환 없음)
+ */
+export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string) => void; className?: string } = {}) {
   const styleOf = useCategoryStyle();
   const labels = useCategoryLabels();
   const deadlineLabel = labels[DEADLINE_SLOT];
@@ -67,7 +71,7 @@ export function MonthView() {
   };
 
   return (
-    <GlassPanel className="flex h-[560px] min-h-0 min-w-0 flex-col overflow-hidden sm:h-[640px] lg:h-auto lg:flex-1">
+    <GlassPanel className={cn("flex h-[560px] min-h-0 min-w-0 flex-col overflow-hidden sm:h-[640px] lg:h-auto lg:flex-1", className)}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-black/5 px-4 py-3 sm:px-6 sm:py-3.5">
         <h2 className="shrink-0 whitespace-nowrap text-[17px] font-semibold tracking-[-0.01em] sm:text-[19px]">
           {cur.getFullYear()}년 {month + 1}월
@@ -130,17 +134,21 @@ export function MonthView() {
               // 이미 선택된 날짜를 다시 클릭해도 선택(및 열린 과업 상세)이 유지되도록
               onClick={() => {
                 if (iso !== selectedDate) setSelectedDate(iso);
+                onPickDate?.(iso);
               }}
               aria-pressed={selected}
+              aria-label={onPickDate ? `${formatLong(iso)}${holiday ? ` ${holiday}` : ""}, 할 일 ${items.length}건 — 눌러서 일정 보기` : undefined}
               onDoubleClick={() => {
+                if (onPickDate) return;
                 setSelectedDate(iso);
                 setView("day");
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  setSelectedDate(iso);
-                  setView("day");
-                }
+                if (e.key !== "Enter" && !(onPickDate && e.key === " ")) return;
+                e.preventDefault();
+                setSelectedDate(iso);
+                if (onPickDate) onPickDate(iso);
+                else setView("day");
               }}
               onDragOver={(e) => {
                 if (!isDateDrop(e)) return;

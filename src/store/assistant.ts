@@ -13,7 +13,7 @@ export const ASSISTANT_NAME = "O.E. Buddy";
 export const DETAIL_RELOAD_EVENT = "cockpit:detail-reload";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string; error?: boolean };
-export type MobileTab = "manager" | "timeblock";
+export type MobileTab = "manager" | "timeblock" | "month";
 
 type ActionLog = { tool?: string; result?: { deletedIds?: unknown } };
 
