@@ -9,6 +9,8 @@ import { formatLong } from "@/lib/date";
 import { formatCombo } from "@/hooks/useHotkeys";
 import { cn } from "@/lib/cn";
 import { GlassPanel, Kbd } from "@/components/ui/Glass";
+import { SplitHandle } from "@/components/ui/SplitHandle";
+import { useVerticalSplit } from "@/hooks/useVerticalSplit";
 import { Markdown } from "./Markdown";
 import { LiveNoteEditor, type LiveNoteEditorHandle } from "./LiveNoteEditor";
 import { describeNoteError, loadNote, saveNote, type DbError } from "@/lib/dailyNotes";
@@ -59,6 +61,8 @@ function NoteBody({ date, userId, className }: { date: string; userId: string; c
   const combo = useCockpit((s) => s.shortcuts.focusNote);
   const bumpRev = useCockpit((s) => s.bumpRev);
   const [mode, setMode] = useState<Mode>("live");
+  /** 분할 모드의 원문 ↔ 미리보기 높이 비율 */
+  const { bindContainer: splitContainer, ...split } = useVerticalSplit({ storageKey: "oe.split.note-preview", minTop: 100, minBottom: 100 });
   const [content, setContent] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState<SaveStatus>("idle");
@@ -493,7 +497,12 @@ function NoteBody({ date, userId, className }: { date: string; userId: string; c
         </div>
       </div>
 
-      <div className={cn("grid min-h-0 flex-1", mode === "split" ? "grid-rows-2" : "grid-rows-1")}>
+      {/* 분할 모드: 원문 ↔ 미리보기 경계선을 끌어 높이 조절 */}
+      <div
+        ref={splitContainer}
+        style={split.style}
+        className={cn("grid min-h-0 flex-1", mode === "split" ? "[grid-template-rows:var(--split-rows)]" : "grid-rows-1")}
+      >
         {mode === "live" && (
           <div className="relative min-h-0">
             <LiveNoteEditor key={editorRev} ref={liveRef} value={content} onChange={change} onBlur={saver.flush} disabled={!loaded} />
@@ -518,8 +527,9 @@ function NoteBody({ date, userId, className }: { date: string; userId: string; c
             {loaded && !content && <TemplateButton onClick={applyTemplate} />}
           </div>
         )}
+        {mode === "split" && <SplitHandle {...split.handleProps} line label="원문 · 미리보기 높이 조절" />}
         {(mode === "split" || mode === "preview") && (
-          <div className={cn("min-h-0 min-w-0 overflow-y-auto break-keep px-4 py-3 sm:px-5 md:pb-32 scroll-thin", mode === "split" && "border-t border-black/5 bg-white/30")}>
+          <div className={cn("min-h-0 min-w-0 overflow-y-auto break-keep px-4 py-3 sm:px-5 md:pb-32 scroll-thin", mode === "split" && "bg-white/30")}>
             {content.trim() ? (
               <Markdown source={content} onToggleTask={toggleTask} />
             ) : (

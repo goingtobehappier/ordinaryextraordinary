@@ -31,6 +31,8 @@ import { getKoreanHoliday } from "@/lib/holidays";
 import { HolidayBadge } from "./HolidayBadge";
 import { formatCombo } from "@/hooks/useHotkeys";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useVerticalSplit } from "@/hooks/useVerticalSplit";
+import { SplitHandle } from "@/components/ui/SplitHandle";
 import { CategoryBadge, GlassButton, GlassInput, GlassPanel, Kbd, TagChip } from "@/components/ui/Glass";
 import { CategoryPicker } from "./CategoryPicker";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
@@ -79,6 +81,14 @@ export function TodoBoard() {
 
   const [prefillStart, setPrefillStart] = useState<{ start: string; nonce: number } | null>(null);
   const isMobile = useIsMobile();
+  /** 모바일: 시간 미지정 목록 ↔ 타임블록 경계선 (위 목록의 최대 높이를 조절) */
+  const { bindContainer: mobileSplitContainer, ...mobileSplit } = useVerticalSplit({
+    storageKey: "oe.split.mobile-untimed",
+    defaultRatio: 0.3,
+    minTop: 80,
+    minBottom: 160,
+    handleSize: 16,
+  });
   const startDraft = useAssistant((s) => s.startDraft);
 
   const dayTodos = useMemo(
@@ -128,6 +138,7 @@ export function TodoBoard() {
 
   const doneCount = dayTodos.filter((t) => isDoneOn(t, selectedDate)).length;
   const noFilter = activeTags.length === 0 && activeCategories.length === 0;
+  const untimed = isMobile ? [...visible.filter((t) => !t.start_time), ...visibleCarry] : [];
 
   return (
     // 데스크톱: 남은 높이를 채움 / 태블릿: 고정 높이
@@ -240,8 +251,15 @@ export function TodoBoard() {
 
       {isMobile ? (
         // 모바일: 시간 미지정 할 일(상단, 콤팩트) + 타임블록(나머지 전체)
-        <div className="flex min-h-0 flex-1 flex-col">
-          <UntimedStrip todos={[...visible.filter((t) => !t.start_time), ...visibleCarry]} date={selectedDate} />
+        <div ref={mobileSplitContainer} className="flex min-h-0 flex-1 flex-col">
+          <UntimedStrip
+            todos={untimed}
+            date={selectedDate}
+            maxHeight={mobileSplit.topPx > 0 ? mobileSplit.topPx : undefined}
+          />
+          {untimed.length > 0 && (
+            <SplitHandle {...mobileSplit.handleProps} line label="시간 미지정 · 타임블록 높이 조절" />
+          )}
           <TimeBlocks
             todos={visible}
             date={selectedDate}
@@ -296,18 +314,22 @@ function CarryOverBadge({ date }: { date: string }) {
  * 타임블록에 나타나지 않는(시간 없는) 할 일을 상단에 콤팩트하게.
  * 왼쪽 체크 = 즉시 완료 토글 / 본문 탭 = 편집 창(제목·시간·태그·세부 메모)
  */
-function UntimedStrip({ todos, date }: { todos: Todo[]; date: string }) {
+function UntimedStrip({ todos, date, maxHeight }: { todos: Todo[]; date: string; maxHeight?: number }) {
   const toggleDone = useCockpit((s) => s.toggleDone);
   const selectTodo = useCockpit((s) => s.selectTodo);
   const styleOf = useCategoryStyle();
   if (!todos.length) return null;
 
   return (
-    <section aria-label="시간 미지정 할 일" className="shrink-0 border-b border-black/5 px-3 pb-2 pt-2.5">
-      <p className="mb-1 px-1 text-[11px] font-medium text-ink-2">
+    <section
+      aria-label="시간 미지정 할 일"
+      className="flex min-h-0 shrink-0 flex-col px-3 pb-1 pt-2.5"
+      style={{ maxHeight: maxHeight ?? 160 }}
+    >
+      <p className="mb-1 shrink-0 px-1 text-[11px] font-medium text-ink-2">
         시간 미지정 <span className="tabular-nums">{todos.length}</span>
       </p>
-      <ul className="scroll-thin max-h-[132px] space-y-0.5 overflow-y-auto">
+      <ul className="scroll-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto">
         {todos.map((t) => {
           // 단일 일정은 원래 날짜에 완료 기록 (지난 미완료 항목도 원래 날짜의 완료로 남음)
           const doneDate = occurrenceDate(t, date);

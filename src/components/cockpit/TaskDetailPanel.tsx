@@ -26,6 +26,8 @@ import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
 import { formatCombo } from "@/hooks/useHotkeys";
 import { GlassButton, GlassInput, GlassPanel, Kbd } from "@/components/ui/Glass";
+import { SplitHandle } from "@/components/ui/SplitHandle";
+import { useVerticalSplit } from "@/hooks/useVerticalSplit";
 import { parseTags } from "./TodoBoard";
 import { DETAIL_RELOAD_EVENT } from "@/store/assistant";
 
@@ -51,6 +53,13 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 /** 상세 편집 본문. panel = 태블릿 하단 슬라이드 패널, side = 데스크톱 우측 열 하단, modal = 검색·요약 뷰·모바일 수정 모달 */
 export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: "panel" | "side" | "modal" }) {
   const side = variant === "side";
+  /** 세부 메모 ↔ 하위 작업 분할: 데스크톱 우측 열과 모바일·좁은 모달을 따로 저장 */
+  const { bindContainer: splitContainer, ...split } = useVerticalSplit({
+    storageKey: side ? "oe.split.detail-side" : "oe.split.detail-stack",
+    defaultRatio: 1.2 / 2.2,
+    minTop: 120,
+    minBottom: 100,
+  });
   const styleOf = useCategoryStyle();
   const CATEGORIES = useCategoryLabels();
   const bumpRev = useCockpit((s) => s.bumpRev);
@@ -358,17 +367,22 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
       </div>
 
       {/* 모바일·데스크톱 우측 열(좁은 폭): 메모(상) · 하위 작업(하) / 태블릿·모달: 좌우 */}
+      {/* 상하로 쌓일 때는 경계선을 끌어 세부 메모 ↔ 하위 작업 높이를 조절 (더블클릭 = 기본 비율) */}
       <div
+        ref={splitContainer}
+        style={split.style}
         className={cn(
-          "grid min-h-0 flex-1 grid-rows-[minmax(0,1.2fr)_minmax(0,1fr)]",
-          !side && "md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:grid-rows-1",
+          "grid min-h-0 flex-1",
+          side
+            ? "[grid-template-rows:var(--split-rows)]"
+            : "max-md:[grid-template-rows:var(--split-rows)] md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:grid-rows-1",
         )}
       >
         {/* 메모 + 속성 */}
         <div
           className={cn(
-            "flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto border-b border-black/5 px-4 py-4 scroll-thin",
-            side ? "py-3" : "sm:px-6 md:border-b-0 md:border-r",
+            "flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-4 py-4 scroll-thin",
+            side ? "py-3" : "sm:px-6 md:border-r md:border-black/5",
           )}
         >
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
@@ -504,6 +518,13 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
             className="min-h-20 flex-1 resize-none rounded-md border border-black/5 bg-white/50 p-3 text-sm leading-relaxed outline-none transition-[background-color,box-shadow] focus:bg-white/80 focus:ring-2 focus:ring-apple-blue/30 scroll-thin"
           />
         </div>
+
+        <SplitHandle
+          {...split.handleProps}
+          line
+          label="세부 메모 · 하위 작업 높이 조절"
+          className={side ? undefined : "md:hidden"}
+        />
 
         {/* 하위 작업 */}
         <div className="flex min-h-0 min-w-0 flex-col px-4 py-4 sm:px-5">

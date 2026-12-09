@@ -26,6 +26,8 @@ import { TodoBoard, NEW_TODO_INPUT_ID } from "./TodoBoard";
 import { OnboardingTour } from "./OnboardingTour";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DailyNote, FOCUS_NOTE_EVENT } from "./DailyNote";
+import { SplitHandle } from "@/components/ui/SplitHandle";
+import { useVerticalSplit } from "@/hooks/useVerticalSplit";
 import { DayTaskPanel } from "./DayTaskPanel";
 import { SEARCH_INPUT_ID } from "./SearchBar";
 import { ShortcutSettings } from "./ShortcutSettings";
@@ -253,6 +255,8 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   // 다른 기기(PC ↔ 모바일)의 변경을 실시간 반영 (사용자당 1회 구독, 언마운트 시 해제)
   useRealtimeSync(user.id);
 
+  /** 월간 우측 열(데스크톱): 과업 리스트 ↔ 메모 높이 비율 */
+  const { bindContainer: monthSplitContainer, ...monthSplit } = useVerticalSplit({ storageKey: "oe.split.month-side", minTop: 100, minBottom: 100, handleSize: 20 });
   const detailOpen = !!selectedTodoId && !isFullView(view);
   /** 데스크톱: 상세 패널이 메모 작성 영역 자리를 같은 크기로 대신 씀 */
   const sideDetail = isDesktop && detailOpen;
@@ -328,8 +332,14 @@ function CockpitApp({ user }: { user: CockpitUser }) {
           {view === "month" ? (
             // 월간 보기: 우측 = 선택 날짜의 과업 리스트(상단) + Daily Memopad(하단)
             // 모바일: 상하 / 태블릿: 좌우 2열 / 데스크톱: 우측 열 안에서 상하
-            <div className="grid h-[900px] min-w-0 grid-rows-2 gap-3 sm:gap-4 md:h-[480px] md:grid-cols-2 md:grid-rows-1 lg:h-auto lg:min-h-0 lg:flex-1 lg:grid-cols-1 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-5">
+            // 데스크톱: 과업 리스트 ↔ 메모(상세) 경계선을 끌어 높이 조절 (간격 자리를 핸들로 씀)
+            <div
+              ref={monthSplitContainer}
+              style={monthSplit.style}
+              className="grid h-[900px] min-w-0 grid-rows-2 gap-3 sm:gap-4 md:h-[480px] md:grid-cols-2 md:grid-rows-1 lg:h-auto lg:min-h-0 lg:flex-1 lg:grid-cols-1 lg:gap-0 lg:[grid-template-rows:var(--split-rows)]"
+            >
               <DayTaskPanel />
+              <SplitHandle {...monthSplit.handleProps} label="과업 리스트 · 메모 높이 조절" className="hidden lg:flex" />
               {memoSlot()}
               {detailSlot()}
             </div>
