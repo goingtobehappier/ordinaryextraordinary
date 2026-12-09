@@ -15,10 +15,10 @@ import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
 import { AllDaySummary, useAllDayItemsByDate } from "./AllDayBanner";
-import { RangeBar, byRangeOrder } from "./RangeBar";
 
 const byTime = (a: Todo, b: Todo) =>
-  (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999);
+  (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||
+  a.created_at.localeCompare(b.created_at);
 
 /** 할 일 본문 또는 기간 업무의 종료일 핸들을 끌고 있는지 (주간·월간 칸 drop 대상) */
 export const isDateDrop = (e: React.DragEvent) => isTodoDrag(e) || isTodoEndDrag(e);
@@ -80,6 +80,7 @@ export function WeekBar() {
   const today = todayISO();
   const first = parseISODate(days[0]);
 
+  // 기간 업무도 날짜마다 일반 일정처럼 한 줄로: 그 날짜의 시간(날짜별 시간 우선)으로 시간순 정렬
   const perDay = days.map((iso) => ({ iso, items: todos
       .filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)))
       .map((t) => timedOn(t, iso))
@@ -116,16 +117,14 @@ export function WeekBar() {
           const done = items.filter((t) => isDoneOn(t, iso)).length;
           const dueCount = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
           // 칸에 보이는 일정: 완료 숨김이 켜져 있으면 남은 일만 (진행률은 전체 기준)
-          // 기간 업무는 카드를 가로지르는 막대로 따로 표시 (최대 1줄)
-          const ranges = items.filter((t) => isMultiDay(t) && !(hideCompleted && isDoneOn(t, iso))).sort(byRangeOrder);
-          const timedItems = items.filter((t) => t.start_time && !isMultiDay(t) && !(hideCompleted && isDoneOn(t, iso)));
+          const timedItems = items.filter((t) => t.start_time && !(hideCompleted && isDoneOn(t, iso)));
           const shownCount = hideCompleted ? items.length - done : items.length;
           // 태그 필터 중에는 태그가 없는 외부 캘린더 일정은 숨김
           // 종일 외부 일정(성탄절 등)은 종일 칩으로 표시
           const external = filtering ? [] : externalOn(iso).filter((e) => !e.allDay);
           const allDay = allDayOn(iso);
-          // 종일 칩·기간 막대가 있으면 일정 줄을 줄여 카드 높이 유지
-          const rows = Math.max(0, 2 - (allDay.length ? 1 : 0) - (ranges.length ? 1 : 0));
+          // 종일 칩이 있으면 일정 줄을 줄여 카드 높이 유지
+          const rows = Math.max(0, 2 - (allDay.length ? 1 : 0));
           // 할 일을 먼저 채우고 남는 칸에 외부 일정
           const externalShown = external.slice(0, Math.max(0, rows - Math.min(timedItems.length, rows)));
           const selected = iso === selectedDate;
@@ -201,26 +200,6 @@ export function WeekBar() {
               {/* 종일 일정(연차·휴가·외부 캘린더의 성탄절 등): 첫 일정을 칩으로, 나머지는 +N (모바일·PC 공통) */}
               <AllDaySummary items={allDay} inverted={selected} className="mt-1" />
 
-              {/* 기간 업무: 카드 사이를 잇는 막대 (첫 번째만, 나머지는 +N) */}
-              {ranges.length > 0 && (
-                <div className="mt-1 flex min-w-0 items-center gap-0.5 max-md:hidden">
-                  <div className="min-w-0 flex-1">
-                    <RangeBar
-                      todo={ranges[0]}
-                      iso={iso}
-                      inverted={selected}
-                      bleedLeft="-ml-1.5 sm:-ml-2 md:-ml-3"
-                      bleedRight="-mr-1.5 sm:-mr-2 md:-mr-3"
-                    />
-                  </div>
-                  {ranges.length > 1 && (
-                    <span className={cn("shrink-0 text-[10px] font-semibold", selected ? "text-white/80" : "text-ink-2")}>
-                      +{ranges.length - 1}
-                    </span>
-                  )}
-                </div>
-              )}
-
               {/* 지정 시간 일정 (모바일에서는 공간만 차지) */}
               <div className={cn("min-h-0 min-w-0 flex-1 space-y-0.5 overflow-hidden max-md:invisible", allDay.length ? "mt-1" : "mt-1.5")}>
                 {timedItems.slice(0, rows).map((t) => (
@@ -240,11 +219,11 @@ export function WeekBar() {
                     외부 일정 {external.length}건
                   </div>
                 )}
-                {shownCount - Math.min(timedItems.length, rows) - Math.min(ranges.length, 1) > 0 && (
+                {shownCount - Math.min(timedItems.length, rows) > 0 && (
                   <div className={cn("truncate text-[10px]", selected ? "text-white/70" : "text-ink-2")}>
                     {timedItems.length > rows
-                      ? `+${shownCount - rows - Math.min(ranges.length, 1)}건`
-                      : `시간 미지정 ${shownCount - timedItems.length - ranges.length}건`}
+                      ? `+${shownCount - rows}건`
+                      : `시간 미지정 ${shownCount - timedItems.length}건`}
                   </div>
                 )}
               </div>
