@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Clock, List, ListChecks, Loader2, Plus } from "lucide-react";
 import { DEFAULT_TAG, useCockpit } from "@/store/cockpit";
-import { formatLong, isDoneOn, minutesToTime, occursOn, timeToMinutes, todayISO } from "@/lib/date";
+import { formatLong, isDoneOn, minutesToTime, occursOn, timeToMinutes, todayISO, timedOn } from "@/lib/date";
 import { DEFAULT_CATEGORY } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { GlassInput, GlassPanel } from "@/components/ui/Glass";
@@ -35,6 +35,8 @@ export function DayTaskPanel({ className }: { className?: string }) {
     () =>
       allTodos
         .filter((t) => occursOn(t, selectedDate))
+        // 기간 업무는 이 날짜에 따로 정한 시간으로
+        .map((t) => timedOn(t, selectedDate))
         .sort(
           (a, b) =>
             (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||

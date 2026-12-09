@@ -3,19 +3,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Flag } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
-import {
-  WEEKDAY_KO,
-  addDays,
-  daysBetween,
-  isDoneOn,
-  isMultiDay,
-  occursOn,
-  parseISODate,
-  shortTime,
-  timeToMinutes,
-  todayISO,
-  weekDates,
-} from "@/lib/date";
+import { WEEKDAY_KO, addDays, daysBetween, isDoneOn, isMultiDay, occursOn, parseISODate, shortTime, timeToMinutes, todayISO, weekDates, timedOn } from "@/lib/date";
 import { isTodoDrag, isTodoEndDrag, readTodoDrag, readTodoDragDate, readTodoEndDrag } from "@/lib/dnd";
 import { DEADLINE_SLOT, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
@@ -92,7 +80,10 @@ export function WeekBar() {
   const today = todayISO();
   const first = parseISODate(days[0]);
 
-  const perDay = days.map((iso) => ({ iso, items: todos.filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category))).sort(byTime) }));
+  const perDay = days.map((iso) => ({ iso, items: todos
+      .filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)))
+      .map((t) => timedOn(t, iso))
+      .sort(byTime) }));
 
   return (
     <GlassPanel className="relative z-20 flex min-w-0 shrink-0 flex-col gap-3 px-2.5 pb-3 pt-3 sm:px-4 sm:pb-4">

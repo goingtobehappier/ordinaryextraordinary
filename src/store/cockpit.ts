@@ -3,7 +3,21 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { createClient } from "@/lib/supabase/client";
-import { addDays, addMonths, daysBetween, isDoneOn, isOverdue, occurrenceDate, occursOn, rangeEnd, todayISO } from "@/lib/date";
+import {
+  addDays,
+  addMonths,
+  daysBetween,
+  isDoneOn,
+  isMultiDay,
+  isOverdue,
+  occurrenceDate,
+  occursOn,
+  pruneOverrides,
+  rangeEnd,
+  shiftOverrides,
+  timedOn,
+  todayISO,
+} from "@/lib/date";
 import { fetchAllPages } from "@/lib/fetchAll";
 import { loadTodoDetail, saveTodoDetail } from "@/lib/todoDetails";
 import {
@@ -126,6 +140,7 @@ export type TodoPatch = Partial<
     | "repeat"
     | "completed_dates"
     | "skipped_dates"
+    | "date_time_overrides"
     | "ai_tags"
     | "used_tools"
     | "retrospective_memo"
@@ -152,6 +167,9 @@ function describeTodoError(e: { code?: string; message: string }): string {
   }
   if ((e.code === "PGRST204" || e.code === "42703") && /end_date/.test(e.message)) {
     return "기간 업무에 필요한 컬럼이 없습니다. supabase/migrations/019_todo_range_weekly_carry.sql을 실행해 주세요.";
+  }
+  if ((e.code === "PGRST204" || e.code === "42703") && /date_time_overrides/.test(e.message)) {
+    return "기간 업무의 날짜별 시간에 필요한 컬럼이 없습니다. supabase/migrations/020_todo_date_time_overrides.sql을 실행해 주세요.";
   }
   if ((e.code === "PGRST204" || e.code === "42703") && /skipped_dates/.test(e.message)) {
     return "'이번 일정만 변경'에 필요한 컬럼이 없습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
@@ -623,7 +641,13 @@ export const useCockpit = create<CockpitState>()(
         // 목록에 없던(이동 필요 목록에서 온) 항목도 화면에 보이도록 추가
         if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
         // 기간 업무는 길이를 유지한 채 함께 이동
-        const shift = todo.end_date && extra?.end_date === undefined ? { end_date: addDays(todo.end_date, daysBetween(todo.date, date)) } : {};
+        const delta = daysBetween(todo.date, date);
+        const shift: TodoPatch =
+          todo.end_date && extra?.end_date === undefined ? { end_date: addDays(todo.end_date, delta) } : {};
+        // 날짜별 시간도 같은 일수만큼 옮김 (있을 때만 보냄 → 020 마이그레이션 전 DB에서도 이동 가능)
+        if (Object.keys(todo.date_time_overrides).length && extra?.date_time_overrides === undefined) {
+          shift.date_time_overrides = shiftOverrides(todo.date_time_overrides, delta);
+        }
         await get().updateTodo(todo.id, {
           ...shift,
           ...extra,
@@ -640,6 +664,13 @@ export const useCockpit = create<CockpitState>()(
         const end_date = end && end > start ? end : null;
         if (start === todo.date && end_date === todo.end_date) return true;
         const patch: TodoPatch = { end_date };
+        // 날짜별 시간: 길이를 유지한 이동이면 함께 옮기고, 기간이 줄면 범위 밖 날짜는 버림
+        if (Object.keys(todo.date_time_overrides).length) {
+          const delta = daysBetween(todo.date, start);
+          const sameLength = !!end_date && !!todo.end_date && daysBetween(todo.end_date, end_date) === delta;
+          const moved = sameLength ? shiftOverrides(todo.date_time_overrides, delta) : todo.date_time_overrides;
+          patch.date_time_overrides = pruneOverrides(moved, start, end_date);
+        }
         if (start !== todo.date) {
           patch.date = start;
           patch.completed_dates = todo.completed_dates.includes(todo.date) ? [start] : [];
@@ -700,6 +731,23 @@ export const useCockpit = create<CockpitState>()(
       },
 
       scheduleTodo: async (todo, occDate, change) => {
+        // 기간 업무의 시간 변경: 기간 전체가 아니라 조작한 그 날짜의 시간만 따로 저장
+        const latest = get().todos.find((t) => t.id === todo.id) ?? todo;
+        const timeOnly = change.date === undefined || change.date === occDate;
+        if (latest.repeat === "none" && isMultiDay(latest) && timeOnly && occursOn(latest, occDate)) {
+          const cur = timedOn(latest, occDate);
+          const start = change.start_time !== undefined ? change.start_time : cur.start_time;
+          const end = start ? (change.end_time !== undefined ? change.end_time : cur.end_time) : null;
+          // DB 값은 HH:MM:SS일 수 있으므로 HH:MM으로 비교
+          const hm = (t: string | null) => t?.slice(0, 5) ?? null;
+          if (hm(start) === hm(cur.start_time) && hm(end) === hm(cur.end_time)) return;
+          const overrides = { ...latest.date_time_overrides };
+          // 기본 시간과 같아지면 따로 저장할 필요 없음
+          if (hm(start) === hm(latest.start_time) && hm(end) === hm(latest.end_time)) delete overrides[occDate];
+          else overrides[occDate] = { start_time: start, end_time: end };
+          await get().updateTodo(latest.id, { date_time_overrides: overrides });
+          return;
+        }
         const startChanged = change.start_time !== undefined && change.start_time !== todo.start_time;
         const endChanged = change.end_time !== undefined && change.end_time !== todo.end_time;
         const dateChanged = change.date !== undefined && change.date !== occDate;

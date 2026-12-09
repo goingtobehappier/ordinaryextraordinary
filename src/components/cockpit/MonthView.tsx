@@ -11,8 +11,10 @@ import {
   monthGrid,
   occursOn,
   parseISODate,
+  rangeLabel,
   shortTime,
   timeToMinutes,
+  timedOn,
   toISODate,
   todayISO,
 } from "@/lib/date";
@@ -26,7 +28,7 @@ import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
 import { isDateDrop, useDropToDate } from "./WeekBar";
 import { AllDaySummary, useAllDayItemsByDate } from "./AllDayBanner";
-import { EndHandle, RangeBar, byRangeOrder } from "./RangeBar";
+import { EndHandle } from "./RangeBar";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
 
@@ -106,15 +108,17 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
 
       <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 gap-1 p-1.5 sm:gap-1.5 sm:p-3">
         {days.map((iso, i) => {
-          const dayItems = todos.filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)));
+          // 기간 업무도 날짜마다 일반 일정처럼 한 줄로: 그 날짜의 시간(날짜별 시간 우선)으로 시간순 정렬
+          const dayItems = todos
+            .filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)))
+            .map((t) => timedOn(t, iso));
           // 완료 숨김(기본): 좁은 칸에는 남은 일만. 마감 표시는 원래도 미완료 기준
           const shownItems = hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems;
-          // 기간 업무는 칸마다 같은 순서로 맨 위에 막대로, 나머지는 시간순
-          const ranges = shownItems.filter(isMultiDay).sort(byRangeOrder);
-          const singles = shownItems
-            .filter((t) => !isMultiDay(t))
-            .sort((a, b) => (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999));
-          const items = [...ranges, ...singles];
+          const items = shownItems.sort(
+            (a, b) =>
+              (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||
+              a.created_at.localeCompare(b.created_at),
+          );
           const allDay = allDayOn(iso);
           const inMonth = parseISODate(iso).getMonth() === month;
           const selected = iso === selectedDate;
@@ -216,12 +220,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                 </div>
               )}
               <ul className="hidden min-h-0 min-w-0 space-y-0.5 sm:block">
-                {items.slice(0, MAX_ITEMS).map((t) =>
-                  isMultiDay(t) ? (
-                    <li key={t.id}>
-                      <RangeBar todo={t} iso={iso} bleedLeft="-ml-1.5" bleedRight="-mr-1.5" />
-                    </li>
-                  ) : (
+                {items.slice(0, MAX_ITEMS).map((t) => (
                   <li
                     key={t.id}
                     draggable
@@ -236,7 +235,13 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                       setSelectedDate(iso);
                       selectTodo(t.id);
                     }}
-                    title={`${t.title}${t.repeat === "none" ? " · 오른쪽 끝을 다른 날짜로 끌면 기간 설정" : ""}`}
+                    title={`${t.title}${
+                      isMultiDay(t)
+                        ? ` · 기간 ${rangeLabel(t)} · 끌어서 기간 이동`
+                        : t.repeat === "none"
+                          ? " · 오른쪽 끝을 다른 날짜로 끌면 기간 설정"
+                          : ""
+                    }`}
                     className={cn(
                       "group/item relative flex min-w-0 items-center gap-1 truncate rounded-md px-1 py-px text-[11px] hover:bg-white/80",
                       selectedTodoId === t.id && iso === selectedDate && "bg-white/80 ring-1 ring-apple-blue/40",
@@ -247,8 +252,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                     <span className={cn("truncate", isDoneOn(t, iso) && "text-ink-2 line-through")}>{t.title}</span>
                     <EndHandle todo={t} className={styleOf(t.category).text} />
                   </li>
-                  ),
-                )}
+                ))}
                 {externalShown.map((e) => (
                   <li key={e.id} className="px-1 py-px">
                     <ExternalEventRow event={e} color={sourceColors.get(e.sourceId)} />

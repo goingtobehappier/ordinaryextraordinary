@@ -1,4 +1,4 @@
-import type { Repeat, Todo } from "./types";
+import type { Repeat, TimeOverrides, Todo } from "./types";
 import { isOffDay } from "./holidays";
 
 /** 로컬 타임존 기준 YYYY-MM-DD */
@@ -101,6 +101,29 @@ export function rangeLength(todo: RangeLike): number {
 /** "12/7–12/8" 형태의 기간 표기 */
 export function rangeLabel(todo: RangeLike, today = todayISO()): string {
   return `${shortMonthDay(todo.date, today)}–${shortMonthDay(rangeEnd(todo), today)}`;
+}
+
+/**
+ * 그 날짜에 적용되는 시간으로 바꾼 todo. 기간 업무에서 날짜별로 따로 정한 시간(date_time_overrides)이
+ * 있으면 그 시간을, 없으면 기본 시간(start_time·end_time)을 그대로 씀
+ */
+export function timedOn<T extends Todo>(todo: T, iso: string): T {
+  const o = isMultiDay(todo) ? todo.date_time_overrides?.[iso] : undefined;
+  if (!o) return todo;
+  if (o.start_time === todo.start_time && o.end_time === todo.end_time) return todo;
+  return { ...todo, start_time: o.start_time, end_time: o.end_time };
+}
+
+/** 날짜별 시간 키를 일수만큼 옮김 (기간 전체를 이동할 때) */
+export function shiftOverrides(map: TimeOverrides, delta: number): TimeOverrides {
+  if (!delta) return map;
+  return Object.fromEntries(Object.entries(map).map(([k, v]) => [addDays(k, delta), v]));
+}
+
+/** 기간(start~end) 밖의 날짜별 시간은 버림. 하루짜리가 되면 모두 비움 */
+export function pruneOverrides(map: TimeOverrides, start: string, end: string | null): TimeOverrides {
+  if (!end || end <= start) return {};
+  return Object.fromEntries(Object.entries(map).filter(([k]) => k >= start && k <= end));
 }
 
 /** 반복 규칙을 고려해 todo가 특정 날짜에 발생하는지 (제외한 회차 skipped_dates는 발생하지 않음) */

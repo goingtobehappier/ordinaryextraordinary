@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BellRing, Check, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCockpit } from "@/store/cockpit";
-import { isDoneOn, occursOn, shortTime, timeToMinutes, toISODate, endTimeLabel } from "@/lib/date";
+import { isDoneOn, occursOn, shortTime, timeToMinutes, toISODate, endTimeLabel, timedOn } from "@/lib/date";
 import { normalizeTodo, type Todo } from "@/lib/types";
 import { useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
@@ -72,9 +72,9 @@ function useTodayTimedTodos(userId: string, today: string) {
       .from("todos")
       .select("*")
       .eq("user_id", userId)
-      .not("start_time", "is", null)
       .lte("date", today)
-      .or(`repeat.neq.none,date.eq.${today}`)
+      // 반복 일정(시간 있음) · 오늘 일정 · 오늘까지 이어지는 기간 업무(날짜별 시간만 있을 수 있음)
+      .or(`and(repeat.neq.none,start_time.not.is.null),date.eq.${today},end_date.gte.${today}`)
       .then(({ data, error }) => {
         if (!cancelled && !error) setFetched((data ?? []).map(normalizeTodo));
       });
@@ -88,7 +88,8 @@ function useTodayTimedTodos(userId: string, today: string) {
     fetched.forEach((t) => byId.set(t.id, t));
     storeTodos.forEach((t) => byId.set(t.id, t));
     // 삭제는 rev 증가 → 재조회로 반영됨
-    return [...byId.values()].filter((t) => t.start_time && occursOn(t, today));
+    // 기간 업무는 오늘 날짜에 따로 정한 시간으로
+    return [...byId.values()].filter((t) => occursOn(t, today)).map((t) => timedOn(t, today)).filter((t) => t.start_time);
   }, [fetched, storeTodos, today]);
 }
 

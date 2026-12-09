@@ -53,6 +53,11 @@ export type Todo = {
   completed_dates: string[];
   /** 반복 일정에서 제외한 회차 (이번 일정만 변경 → 단일 일정으로 분리된 날짜). 018 마이그레이션 */
   skipped_dates: string[];
+  /**
+   * 기간 업무의 날짜별 시간 (020 마이그레이션). { "YYYY-MM-DD": { start_time, end_time } }
+   * 키가 없는 날짜는 start_time·end_time(기본 시간)을 따름. start_time null = 그날은 시간 미지정
+   */
+  date_time_overrides: TimeOverrides;
   created_at: string;
   updated_at: string;
   // 세컨드 브레인 (016_second_brain_columns)
@@ -60,6 +65,23 @@ export type Todo = {
   used_tools?: string[];
   retrospective_memo?: string | null;
 };
+
+export type TimeOverride = { start_time: string | null; end_time: string | null };
+export type TimeOverrides = Record<string, TimeOverride>;
+
+/** DB의 JSONB 값을 정리: 날짜 키 + 시간 문자열(또는 null)만 남김 */
+function normalizeOverrides(raw: unknown): TimeOverrides {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: TimeOverrides = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !v || typeof v !== "object") continue;
+    const o = v as Record<string, unknown>;
+    const start = typeof o.start_time === "string" && o.start_time ? o.start_time : null;
+    const end = start && typeof o.end_time === "string" && o.end_time ? o.end_time : null;
+    out[k] = { start_time: start, end_time: end };
+  }
+  return out;
+}
 
 export const DEFAULT_TAG = "기타업무";
 
@@ -80,6 +102,7 @@ export function normalizeTodo(row: Record<string, unknown>): Todo {
     repeat,
     completed_dates: Array.isArray(r.completed_dates) ? r.completed_dates : [],
     skipped_dates: Array.isArray(r.skipped_dates) ? r.skipped_dates : [],
+    date_time_overrides: normalizeOverrides(r.date_time_overrides),
   };
 }
 

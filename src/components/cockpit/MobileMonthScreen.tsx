@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { CalendarClock, Loader2, MapPin, X } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { useAssistant } from "@/store/assistant";
-import { formatLong, isDoneOn, occursOn, timeToMinutes, todayISO, weekdayIndex } from "@/lib/date";
+import { formatLong, isDoneOn, occursOn, timeToMinutes, todayISO, weekdayIndex, timedOn } from "@/lib/date";
 import { getKoreanHoliday } from "@/lib/holidays";
 import { cn } from "@/lib/cn";
 import { GlassButton } from "@/components/ui/Glass";
@@ -49,6 +49,8 @@ function DayPopup({ date, onClose }: { date: string; onClose: () => void }) {
     () =>
       allTodos
         .filter((t) => occursOn(t, date))
+        // 기간 업무는 이 날짜에 따로 정한 시간으로
+        .map((t) => timedOn(t, date))
         .sort(
           (a, b) =>
             (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||

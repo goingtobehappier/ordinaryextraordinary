@@ -7,7 +7,20 @@ import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/t
 import { DETAIL_REMOTE_EVENT, type RemoteDetail } from "@/hooks/useRealtimeSync";
 import { isTodoDeleted, useCockpit } from "@/store/cockpit";
 import { useDebouncedCallback } from "@/hooks/useDebouncedCallback";
-import { addDays, daysBetween, formatLong, isCarryOver, isDoneOn, occurrenceDate, occursOn, rangeLength, shortTime } from "@/lib/date";
+import {
+  addDays,
+  daysBetween,
+  formatLong,
+  isCarryOver,
+  isDoneOn,
+  occurrenceDate,
+  occursOn,
+  rangeLength,
+  shortTime,
+  timedOn,
+  isMultiDay,
+  shortMonthDay,
+} from "@/lib/date";
 import { REPEAT_LABEL, REPEATS, type Repeat, type Subtask, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
@@ -221,18 +234,23 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     if (tags.join() !== todo.tags.join()) void updateTodo(todo.id, { tags });
   }
 
+  // 기간 업무: 선택한 날짜(기간 안이면)의 시간을 보여 주고, 고치면 그 날짜만 따로 저장
+  const timeDate = occursOn(todo, selectedDate) ? selectedDate : todo.date;
+  const timed = timedOn(todo, timeDate);
+  const perDateTime = isMultiDay(todo);
+
   /** 시간 변경 저장. 잘못된 범위면 false (입력칸을 원래 값으로 되돌림) */
   function commitTime(field: "start_time" | "end_time", raw: string): boolean {
     const v = raw || null;
-    if (shortTime(v) === shortTime(todo[field])) return true;
-    const other = field === "start_time" ? todo.end_time : todo.start_time;
+    if (shortTime(v) === shortTime(timed[field])) return true;
+    const other = field === "start_time" ? timed.end_time : timed.start_time;
     const [s, e] = field === "start_time" ? [v, other] : [other, v];
     // 잘못된 범위는 저장하지 않음 (DB 제약 위반 방지)
     if (s && e && shortTime(e) <= shortTime(s)) return false;
     // 오늘 목록에 함께 보이던 지난 미완료 항목에 시간을 지정하면 오늘 날짜로 이동
     if (v && isCarryOver(todo, selectedDate)) void moveTodoToDate(todo, selectedDate, { [field]: v });
     // 반복 일정은 범위 선택(이번 일정만 / 모든 반복 일정). 입력칸은 선택 결과가 반영될 때까지 원래 값으로
-    else void scheduleTodo(todo, occursOn(todo, selectedDate) ? selectedDate : todo.date, { [field]: v });
+    else void scheduleTodo(todo, timeDate, { [field]: v });
     return todo.repeat === "none";
   }
 
@@ -398,17 +416,21 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
             ) : (
               <span className="whitespace-nowrap rounded-md bg-black/5 px-2 py-1">{formatLong(todo.date)} 시작</span>
             )}
-            <label className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5">
+            <label
+              className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5"
+              title={perDateTime ? `${formatLong(timeDate)}의 시간만 바뀝니다 (기간 업무는 날짜마다 시간을 따로 정할 수 있음)` : undefined}
+            >
               <Clock className="size-3" />
+              {perDateTime && <span className="whitespace-nowrap tabular-nums text-ink-2">{shortMonthDay(timeDate)}</span>}
               <TimeField
-                value={shortTime(todo.start_time)}
+                value={shortTime(timed.start_time)}
                 live={todo.repeat === "none"}
                 onCommit={(v) => commitTime("start_time", v)}
                 aria-label="시작 시간"
               />
               –
               <TimeField
-                value={shortTime(todo.end_time)}
+                value={shortTime(timed.end_time)}
                 live={todo.repeat === "none"}
                 onCommit={(v) => commitTime("end_time", v)}
                 aria-label="종료 시간"

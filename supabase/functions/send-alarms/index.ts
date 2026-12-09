@@ -51,6 +51,8 @@ type Todo = {
   completed_dates: string[];
   /** '이번 일정만 변경'으로 분리된 회차 (018) */
   skipped_dates: string[];
+  /** 기간 업무의 날짜별 시간 (020). 키가 없는 날짜는 start_time·end_time */
+  date_time_overrides: Record<string, { start_time: string | null; end_time: string | null }>;
 };
 type Sub = { endpoint: string; user_id: string; p256dh: string; auth: string; tz: string };
 type Alarm = {
@@ -154,7 +156,19 @@ function normalize(r: Record<string, unknown>): Todo {
     repeat: REPEATS.includes(row.repeat as Repeat) ? (row.repeat as Repeat) : "none",
     completed_dates: Array.isArray(row.completed_dates) ? row.completed_dates : [],
     skipped_dates: Array.isArray(row.skipped_dates) ? row.skipped_dates : [],
+    date_time_overrides:
+      row.date_time_overrides && typeof row.date_time_overrides === "object" && !Array.isArray(row.date_time_overrides)
+        ? row.date_time_overrides
+        : {},
   };
+}
+
+/** 그 날짜에 적용되는 시간 (기간 업무의 날짜별 시간 우선) */
+function timedOn(t: Todo, iso: string): Todo {
+  const o = t.repeat === "none" && t.end_date && t.end_date > t.date ? t.date_time_overrides[iso] : undefined;
+  if (!o || typeof o !== "object") return t;
+  const start = typeof o.start_time === "string" && o.start_time ? o.start_time : null;
+  return { ...t, start_time: start, end_time: start && typeof o.end_time === "string" && o.end_time ? o.end_time : null };
 }
 
 /** 알림 문구: 제목 = 이모지 + 일정 제목 / 본문 = ⏰ 시간 · 상태 + 🏷️ 카테고리 · #태그 */
@@ -211,7 +225,8 @@ Deno.serve(async (req) => {
   // 리마인드 시각에만 시간 미지정 할 일까지 조회 (그 외에는 시간 지정 일정만 → 매분 조회량 최소화)
   const anyDigest = [...groups.values()].some((g) => digestSlot(localNow(g.tz, now).min) !== null);
   let todoQuery = db.from("todos").select("*").in("user_id", userIds);
-  if (!anyDigest) todoQuery = todoQuery.not("start_time", "is", null);
+  // 기간 업무는 기본 시간이 없어도 날짜별 시간이 있을 수 있으므로 함께 조회
+  if (!anyDigest) todoQuery = todoQuery.or("start_time.not.is.null,end_date.not.is.null");
   const { data: todoRows, error: todoErr } = await todoQuery
     // 자정 직후(00:00~00:04) 일정의 '5분 전' 알림을 전날 밤에 보내려면 내일 일정도 필요
     .lte("date", nextDay(todays[todays.length - 1]))
@@ -228,7 +243,7 @@ Deno.serve(async (req) => {
     const slot = digestSlot(min);
     if (slot !== null) {
       const unscheduled = todos.filter(
-        (t) => t.user_id === g.userId && !t.start_time && occursOn(t, date) && !isDone(t, date),
+        (t) => t.user_id === g.userId && occursOn(t, date) && !timedOn(t, date).start_time && !isDone(t, date),
       );
       if (unscheduled.length) {
         // 날짜·슬롯·시간대별 1회 (발송 기록으로 Cron 중복 호출·지연 허용 구간에도 한 번만)
@@ -241,8 +256,9 @@ Deno.serve(async (req) => {
     const days: { day: string; offset: number }[] = [{ day: date, offset: 0 }];
     if (min >= 24 * 60 - LEAD_MIN) days.push({ day: nextDay(date), offset: 24 * 60 });
     for (const { day, offset } of days) {
-      for (const t of todos) {
-        if (t.user_id !== g.userId || !occursOn(t, day) || isDone(t, day)) continue;
+      for (const raw of todos) {
+        if (raw.user_id !== g.userId || !occursOn(raw, day) || isDone(raw, day)) continue;
+        const t = timedOn(raw, day);
         const startMin = toMin(t.start_time);
         if (startMin === null) continue; // 시간 미지정은 위 리마인드에서 처리
         const start = startMin + offset;

@@ -25,6 +25,9 @@ create table if not exists public.todos (
   completed_dates date[] not null default '{}',
   -- 반복에서 제외한 회차 ('이번 일정만 변경'으로 단일 일정으로 분리된 날짜)
   skipped_dates   date[] not null default '{}',
+  -- 기간 업무의 날짜별 시간 { "YYYY-MM-DD": { start_time, end_time } } (020 마이그레이션)
+  date_time_overrides jsonb not null default '{}'::jsonb
+                  constraint todos_date_time_overrides_object check (jsonb_typeof(date_time_overrides) = 'object'),
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   constraint todos_time_order check (start_time is null or end_time is null or start_time < end_time)

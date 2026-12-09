@@ -5,7 +5,7 @@ import { Check, Trash2, Utensils } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { useLunch } from "@/store/lunch";
 import { useAllDay, coversDate } from "@/store/allDay";
-import { clockLabel, isDoneOn, isMultiDay, minutesToTime, occursOn, rangeLabel, timeToMinutes, todayISO, weekdayIndex } from "@/lib/date";
+import { clockLabel, isDoneOn, isMultiDay, minutesToTime, occursOn, rangeLabel, timeToMinutes, todayISO, weekdayIndex, timedOn } from "@/lib/date";
 import { getKoreanHoliday } from "@/lib/holidays";
 import { isTodoDrag, readTodoDrag, readTodoDragDate } from "@/lib/dnd";
 import { type Todo } from "@/lib/types";
@@ -223,15 +223,15 @@ export function TimeBlocks({
     const { todos: all, overdue } = useCockpit.getState();
     const todo = all.find((t) => t.id === id) ?? overdue.find((t) => t.id === id);
     if (!todo) return;
+    // 기간 업무를 기간 안의 날짜에 놓으면 날짜는 그대로 두고 그 날짜의 시간만 지정
+    const keepDate = isMultiDay(todo) && date >= todo.date && occursOn(todo, date);
     // 이미 시간이 있으면 길이 유지(표시 범위보다 길면 범위에 맞춤), 새로 배치하면 기본 1시간
-    const span = spanOf(todo);
+    const span = spanOf(keepDate ? timedOn(todo, date) : todo);
     const dur = Math.min(span ? span.e - span.s : DEFAULT_DURATION, DAY_END - DAY_START);
     const s = clamp(snap(minuteAt(e.clientY) - SNAP), DAY_START, DAY_END - dur);
     // 새 항목·임시 id를 만들지 않고 기존 todo.id의 시간(이월 항목이면 날짜까지)만 UPDATE
     // 단일 일정의 기준 날짜는 원래 날짜 → 지난 미완료 항목은 시간 지정과 함께 이 날짜로 이동
-    const occDate = todo.repeat === "none" ? todo.date : (readTodoDragDate(e) ?? date);
-    // 기간 업무를 기간 안의 날짜에 놓으면 날짜는 그대로 두고 시간만 지정
-    const keepDate = isMultiDay(todo) && date >= todo.date && occursOn(todo, date);
+    const occDate = keepDate ? date : todo.repeat === "none" ? todo.date : (readTodoDragDate(e) ?? date);
     void scheduleTodo(todo, occDate, {
       ...(keepDate ? {} : { date }),
       start_time: minutesToTime(s),

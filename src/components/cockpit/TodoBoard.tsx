@@ -17,21 +17,7 @@ import {
 } from "lucide-react";
 import { DEFAULT_TAG, useCockpit } from "@/store/cockpit";
 import { useAssistant } from "@/store/assistant";
-import {
-  addDays,
-  formatLong,
-  isCarryOver,
-  isDoneOn,
-  isMultiDay,
-  minutesToTime,
-  occurrenceDate,
-  occursOn,
-  rangeLabel,
-  rangeLength,
-  shortMonthDay,
-  timeToMinutes,
-  todayISO,
-} from "@/lib/date";
+import { addDays, formatLong, isCarryOver, isDoneOn, isMultiDay, minutesToTime, occurrenceDate, occursOn, rangeLabel, rangeLength, shortMonthDay, timeToMinutes, todayISO, timedOn } from "@/lib/date";
 import { startTodoDrag } from "@/lib/dnd";
 import {
   REPEAT_LABEL,
@@ -99,6 +85,8 @@ export function TodoBoard() {
     () =>
       allTodos
         .filter((t) => occursOn(t, selectedDate))
+        // 기간 업무는 이 날짜에 따로 정한 시간으로
+        .map((t) => timedOn(t, selectedDate))
         .sort(
           (a, b) =>
             (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||
