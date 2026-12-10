@@ -1,6 +1,7 @@
 import type { FunctionDeclaration } from "@google/genai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeLabels } from "@/lib/categories";
+import { addDays, daysBetween, isFinished, occurrenceDate, remapCompleted } from "@/lib/date";
 import { resolveTodoTags } from "@/lib/tagInference";
 import { DEFAULT_CATEGORY, DEFAULT_TAG, REPEATS, type Repeat } from "@/lib/types";
 
@@ -24,13 +25,15 @@ const TAG_LIMIT = 20;
 const TAG_MAX_LEN = 40;
 
 const TODO_COLUMNS =
-  "id, title, category, date, start_time, end_time, tags, repeat, completed_dates, ai_tags, used_tools, retrospective_memo";
+  "id, title, category, date, end_date, start_time, end_time, tags, repeat, completed_dates, ai_tags, used_tools, retrospective_memo";
 
 type TodoRow = {
   id: string;
   title: string;
   category: string;
   date: string;
+  /** 기간 업무의 종료일(포함). null = 하루짜리 */
+  end_date: string | null;
   start_time: string | null;
   end_time: string | null;
   tags: string[] | null;
@@ -68,7 +71,11 @@ function tagList(v: unknown): string[] {
   return [...out];
 }
 
-const isDone = (t: Pick<TodoRow, "date" | "completed_dates">) => (t.completed_dates ?? []).includes(t.date);
+/** 반복 없는 일정을 끝냈는지 (기간 업무는 종료일이 완료되었는지). 기간 업무의 완료는 날짜별로 기록됨 */
+const isDone = (t: Pick<TodoRow, "date" | "end_date" | "repeat" | "completed_dates">) =>
+  isFinished({ ...t, repeat: t.repeat as Repeat, completed_dates: t.completed_dates ?? [] });
+const isRange = (t: Pick<TodoRow, "date" | "end_date" | "repeat">) =>
+  t.repeat === "none" && !!t.end_date && t.end_date > t.date;
 
 /** 검색 결과 한 건에 담는 세부 메모 최대 길이 (응답 컨텍스트 과다 방지) */
 const MEMO_PREVIEW_MAX = 1500;
@@ -85,9 +92,10 @@ function view(t: TodoRow, memo?: string | null) {
     category: t.category,
     tags: t.tags ?? [],
     repeat: t.repeat,
+    ...(isRange(t) ? { end_date: t.end_date } : {}),
     done: t.repeat === "none" ? isDone(t) : undefined,
-    // 반복 일정은 날짜별 완료 기록
-    ...(t.repeat !== "none" ? { completed_dates: t.completed_dates ?? [] } : {}),
+    // 반복 일정·기간 업무는 날짜별 완료 기록
+    ...(t.repeat !== "none" || isRange(t) ? { completed_dates: t.completed_dates ?? [] } : {}),
     ...(m !== undefined ? { memo: m ? (m.length > MEMO_PREVIEW_MAX ? `${m.slice(0, MEMO_PREVIEW_MAX)}…(생략)` : m) : "" } : {}),
     // 세부 메모로 일원화하기 전 별도 컬럼에 남은 기록 (있을 때만)
     ...(t.retrospective_memo?.trim() ? { legacy_retrospective: t.retrospective_memo.trim() } : {}),
@@ -177,7 +185,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: "update_todos",
     description:
-      "기존 일정의 속성을 수정한다(여러 건 가능). 제목 변경, 날짜 이동, 시작·종료 시간 지정·변경, 시간 지정 해제(clearTime=true → 시간 미지정 할 일), 완료 체크·해제(done), 1차 태그(category)·2차 태그(tags 전체 교체 / addTags / removeTags) 변경, 반복 설정 변경을 지원한다. 사용자가 요청한 속성만 넣고 나머지는 생략한다(생략한 속성은 그대로 유지). 반복 일정의 완료는 occurrenceDate(해당 날짜)에 기록된다.",
+      "기존 일정의 속성을 수정한다(여러 건 가능). 제목 변경, 날짜 이동, 시작·종료 시간 지정·변경, 시간 지정 해제(clearTime=true → 시간 미지정 할 일), 완료 체크·해제(done), 1차 태그(category)·2차 태그(tags 전체 교체 / addTags / removeTags) 변경, 반복 설정 변경을 지원한다. 사용자가 요청한 속성만 넣고 나머지는 생략한다(생략한 속성은 그대로 유지). 반복 일정과 기간 업무(end_date가 있는 일정)의 완료는 occurrenceDate(해당 날짜)에만 기록된다(날짜별 개별 완료).",
     parametersJsonSchema: {
       type: "object",
       properties: {
@@ -195,7 +203,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
               clearTime: { type: "boolean", description: "true면 시작·종료 시간을 모두 지워 시간 미지정 할 일로" },
               clearEndTime: { type: "boolean", description: "true면 종료 시간만 지움" },
               done: { type: "boolean", description: "true = 완료 체크, false = 완료 해제" },
-              occurrenceDate: { type: "string", description: "반복 일정의 완료를 기록할 날짜 YYYY-MM-DD (생략 시 오늘)" },
+              occurrenceDate: { type: "string", description: "반복 일정·기간 업무의 완료를 기록할 날짜 YYYY-MM-DD (생략 시 오늘)" },
               category: { type: "string", description: "새 1차 태그 (사용자의 1차 태그 이름 중 하나)" },
               tags: { type: "array", items: { type: "string" }, description: "2차 태그 전체 교체" },
               addTags: { type: "array", items: { type: "string" }, description: "2차 태그 추가" },
@@ -502,6 +510,7 @@ async function updateTodos(args: Record<string, unknown>, ctx: ToolContext): Pro
     // 날짜 이동: 반복 없는 일정은 앱(moveTodoToDate)과 같이 완료 상태를 새 날짜로 옮김
     let completed = [...(todo.completed_dates ?? [])];
     let date = todo.date;
+    let endDate = isRange(todo) ? todo.end_date : null;
     if (u.newDate !== undefined) {
       const d = isoDate(u.newDate);
       if (!d) {
@@ -511,7 +520,9 @@ async function updateTodos(args: Record<string, unknown>, ctx: ToolContext): Pro
       if (d !== todo.date) {
         patch.date = d;
         if (repeat === "none") {
-          completed = isDone(todo) ? [d] : [];
+          // 기간 업무는 길이를 유지한 채 이동(트리거) → 날짜별 완료도 같은 일수만큼 옮김
+          endDate = endDate ? addDays(endDate, daysBetween(todo.date, d)) : null;
+          completed = remapCompleted({ ...todo, repeat: "none", completed_dates: completed }, d, endDate);
           patch.completed_dates = completed;
         }
         date = d;
@@ -550,9 +561,11 @@ async function updateTodos(args: Record<string, unknown>, ctx: ToolContext): Pro
     if (start !== (todo.start_time?.slice(0, 5) ?? null)) patch.start_time = start;
     if (end !== (todo.end_time?.slice(0, 5) ?? null)) patch.end_time = end;
 
-    // 완료 체크·해제: 반복 없는 일정 = 그 일정 날짜, 반복 일정 = occurrenceDate(기본 오늘)
+    // 완료 체크·해제: 하루짜리 일정 = 그 일정 날짜, 반복 일정·기간 업무 = occurrenceDate(기본 오늘)의 그 날짜만
     if (typeof u.done === "boolean") {
-      const on = repeat === "none" ? date : (isoDate(u.occurrenceDate) ?? ctx.today);
+      const view = isoDate(u.occurrenceDate) ?? ctx.today;
+      const on =
+        repeat === "none" ? occurrenceDate({ date, repeat: "none", end_date: endDate }, view) : view;
       const has = completed.includes(on);
       if (u.done && !has) completed = [...completed, on];
       if (!u.done && has) completed = completed.filter((x) => x !== on);

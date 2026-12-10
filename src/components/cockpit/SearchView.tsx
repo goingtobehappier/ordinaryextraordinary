@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Loader2, Repeat as RepeatIcon, Search, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCockpit } from "@/store/cockpit";
-import { WEEKDAY_KO, isDoneOn, shortTime, timeToMinutes, weekdayIndex, endTimeLabel } from "@/lib/date";
+import { WEEKDAY_KO, isFinished, shortTime, timeToMinutes, weekdayIndex, endTimeLabel } from "@/lib/date";
 import { searchFilter } from "@/lib/search";
 import { useCategories } from "@/store/categories";
 import { REPEAT_LABEL, normalizeTodo, type Todo } from "@/lib/types";
@@ -183,7 +183,7 @@ export function SearchView() {
               const month = t.date.slice(0, 7);
               // 이전 행과 월이 다르면 월 구분선
               const header = i === 0 || rows[i - 1].date.slice(0, 7) !== month;
-              const done = t.repeat === "none" && isDoneOn(t, t.date);
+              const done = t.repeat === "none" && isFinished(t);
               const selected = t.id === selectedTodoId;
               return (
                 <Fragment key={t.id}>

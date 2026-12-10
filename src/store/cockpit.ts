@@ -11,6 +11,7 @@ import {
   isMultiDay,
   isOverdue,
   occurrenceDate,
+  remapCompleted,
   occursOn,
   pruneOverrides,
   rangeEnd,
@@ -637,7 +638,6 @@ export const useCockpit = create<CockpitState>()(
           set({ error: "반복 일정은 상세 패널에서 시작일·반복을 변경하세요." });
           return;
         }
-        const wasDone = todo.completed_dates.includes(todo.date);
         // 목록에 없던(이동 필요 목록에서 온) 항목도 화면에 보이도록 추가
         if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
         // 기간 업무는 길이를 유지한 채 함께 이동
@@ -648,11 +648,13 @@ export const useCockpit = create<CockpitState>()(
         if (Object.keys(todo.date_time_overrides).length && extra?.date_time_overrides === undefined) {
           shift.date_time_overrides = shiftOverrides(todo.date_time_overrides, delta);
         }
+        // 완료 기록: 하루짜리는 새 날짜로, 기간 업무는 날짜별 완료를 같은 일수만큼 옮김
+        const newEnd = extra?.end_date !== undefined ? extra.end_date : todo.end_date ? addDays(todo.end_date, delta) : null;
         await get().updateTodo(todo.id, {
           ...shift,
           ...extra,
           date,
-          completed_dates: wasDone ? [date] : [],
+          completed_dates: remapCompleted(todo, date, newEnd),
         });
       },
 
@@ -671,10 +673,10 @@ export const useCockpit = create<CockpitState>()(
           const moved = sameLength ? shiftOverrides(todo.date_time_overrides, delta) : todo.date_time_overrides;
           patch.date_time_overrides = pruneOverrides(moved, start, end_date);
         }
-        if (start !== todo.date) {
-          patch.date = start;
-          patch.completed_dates = todo.completed_dates.includes(todo.date) ? [start] : [];
-        }
+        if (start !== todo.date) patch.date = start;
+        // 날짜별 완료 기록도 새 기간에 맞춤 (이동이면 옮기고, 기간 밖 날짜는 버림)
+        const completed_dates = remapCompleted(todo, start, end_date);
+        if (completed_dates.join() !== todo.completed_dates.join()) patch.completed_dates = completed_dates;
         if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
         return get().updateTodo(todo.id, patch);
       },
@@ -851,7 +853,7 @@ export const useCockpit = create<CockpitState>()(
       toggleDone: async (todo, date) => {
         // 이동 필요 목록에서만 불러온(캐시 밖) 항목도 완료 후 상세 패널에서 계속 보이도록 추가
         if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
-        // 단일 업무(기간 업무 포함)는 어느 날짜에서 체크해도 시작일에 기록
+        // 하루짜리 단일 업무는 원래 날짜에, 기간 업무는 체크한 그 날짜에만 기록 (날짜별 개별 완료)
         const key = occurrenceDate(todo, date);
         const completed_dates = isDoneOn(todo, key)
           ? todo.completed_dates.filter((d) => d !== key)

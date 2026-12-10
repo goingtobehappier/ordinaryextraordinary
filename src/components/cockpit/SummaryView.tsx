@@ -15,7 +15,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { fetchAllPages } from "@/lib/fetchAll";
 import { useCockpit } from "@/store/cockpit";
-import { WEEKDAY_KO, isDoneOn, occursOn, timeToMinutes, weekdayIndex } from "@/lib/date";
+import { WEEKDAY_KO, isFinished, occursOn, timeToMinutes, weekdayIndex } from "@/lib/date";
 import { normalizeTodo, type Todo } from "@/lib/types";
 import { useCategories } from "@/store/categories";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
@@ -117,7 +117,7 @@ function buildDays(todos: Todo[], notes: Map<string, string>, start: string, end
   };
   for (const t of todos) {
     if (t.repeat === "none") {
-      if (t.date >= start && t.date <= end) day(t.date).items.push({ todo: t, done: isDoneOn(t, t.date) });
+      if (t.date >= start && t.date <= end) day(t.date).items.push({ todo: t, done: isFinished(t) });
     } else {
       for (const cd of t.completed_dates) {
         if (cd >= start && cd <= end && occursOn(t, cd)) day(cd).items.push({ todo: t, done: true });

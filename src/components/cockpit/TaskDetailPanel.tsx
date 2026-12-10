@@ -274,7 +274,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     void setTodoRange(todo, todo.date, v || null);
   }
 
-  // 단일 일정은 원래 날짜 기준으로 완료 표시·기록
+  // 하루짜리 단일 일정은 원래 날짜, 기간 업무·반복 일정은 보는 날짜 기준으로 완료 표시·기록
   const doneDate = occurrenceDate(todo, selectedDate);
   const done = isDoneOn(todo, doneDate);
   const subDone = subtasks.filter((s) => s.done).length;

@@ -149,9 +149,48 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((parseISODate(b).getTime() - parseISODate(a).getTime()) / 86_400_000);
 }
 
-/** 완료 여부. 단일 업무(기간 업무 포함)는 날짜와 상관없이 시작일에 기록된 완료를 봄 */
-export function isDoneOn(todo: Pick<Todo, "completed_dates"> & Partial<Pick<Todo, "date" | "repeat">>, iso: string): boolean {
-  return todo.completed_dates.includes(todo.repeat === "none" && todo.date ? todo.date : iso);
+/**
+ * 완료 기록에 쓰는 날짜 키
+ * - 반복 일정: 보는 날짜(회차)
+ * - 기간 업무: 보는 날짜(날짜별 개별 완료). 기간 밖에서 보면(이월 등) 가장 가까운 기간 안 날짜
+ * - 하루짜리 단일 일정: 항상 원래 날짜(todo.date)
+ */
+export function occurrenceDate(todo: RangeLike, viewDate: string): string {
+  if (todo.repeat !== "none") return viewDate;
+  const end = rangeEnd(todo);
+  if (end === todo.date) return todo.date;
+  return viewDate < todo.date ? todo.date : viewDate > end ? end : viewDate;
+}
+
+/** 특정 날짜 기준 완료 여부. 기간 업무는 그 날짜가 completed_dates에 있어야 완료 */
+export function isDoneOn(
+  todo: Pick<Todo, "completed_dates" | "date" | "repeat"> & { end_date?: string | null },
+  iso: string,
+): boolean {
+  return todo.completed_dates.includes(occurrenceDate(todo, iso));
+}
+
+/** 단일 일정 전체를 끝냈는지: 하루짜리는 그날, 기간 업무는 종료일이 완료되었는지 */
+export function isFinished(todo: Pick<Todo, "completed_dates" | "date" | "repeat"> & { end_date?: string | null }): boolean {
+  return todo.completed_dates.includes(rangeEnd(todo));
+}
+
+/**
+ * 기간이 바뀔 때 날짜별 완료 기록을 새 기간에 맞춤
+ * - 하루짜리 → 기간/하루짜리: 원래 날짜의 완료를 새 시작일로
+ * - 기간 업무: 길이를 유지한 이동이면 같은 일수만큼 옮기고, 새 기간 밖 날짜는 버림
+ */
+export function remapCompleted(
+  todo: Pick<Todo, "completed_dates" | "date" | "repeat"> & { end_date?: string | null },
+  start: string,
+  end: string | null,
+): string[] {
+  const newEnd = end && end > start ? end : start;
+  if (!isMultiDay(todo)) return todo.completed_dates.includes(todo.date) ? [start] : [];
+  const delta = daysBetween(todo.date, start);
+  const sameLength = daysBetween(rangeEnd(todo), newEnd) === delta;
+  const moved = sameLength && delta ? todo.completed_dates.map((d) => addDays(d, delta)) : todo.completed_dates;
+  return [...new Set(moved.filter((d) => d >= start && d <= newEnd))].sort();
 }
 
 /** 분 → "HH:MM" (1440분은 하루의 끝 23:59로 표기) */
@@ -182,20 +221,12 @@ export function monthGrid(iso: string): string[] {
   return Array.from({ length: 42 }, (_, i) => addDays(start, i));
 }
 
-/** 이동 필요: 지난 날짜의 미완료 단일 일정 (기간 업무는 종료일이 지나야 함) */
+/** 이동 필요: 지난 날짜의 미완료 단일 일정 (기간 업무는 종료일이 지났고 종료일이 미완료) */
 export function isOverdue(
   todo: Pick<Todo, "date" | "repeat" | "completed_dates"> & { end_date?: string | null },
   today = todayISO(),
 ): boolean {
-  return todo.repeat === "none" && rangeEnd(todo) < today && !todo.completed_dates.includes(todo.date);
-}
-
-/**
- * 완료 기록에 쓸 날짜. 반복 없는 일정은 항상 원래 날짜(todo.date)에 기록
- * → 오늘 목록에 함께 보이는 지난 미완료 항목을 체크해도 원래 날짜의 완료로 남음
- */
-export function occurrenceDate(todo: Pick<Todo, "date" | "repeat">, viewDate: string): string {
-  return todo.repeat === "none" ? todo.date : viewDate;
+  return todo.repeat === "none" && rangeEnd(todo) < today && !isFinished(todo);
 }
 
 /** 오늘 목록에 함께 보이는 지난 미완료(이월) 항목인지: 보는 날짜가 오늘이고, 원래 날짜가 그 이전인 단일 일정 */

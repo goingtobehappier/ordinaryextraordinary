@@ -331,7 +331,7 @@ function UntimedStrip({ todos, date, maxHeight }: { todos: Todo[]; date: string;
       </p>
       <ul className="scroll-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto">
         {todos.map((t) => {
-          // 단일 일정은 원래 날짜에 완료 기록 (지난 미완료 항목도 원래 날짜의 완료로 남음)
+          // 하루짜리는 원래 날짜, 기간 업무는 그 날짜에 완료 기록 (occurrenceDate)
           const doneDate = occurrenceDate(t, date);
           const done = isDoneOn(t, doneDate);
           const carried = isCarryOver(t, date);

@@ -95,9 +95,10 @@ function occursEveryMonths(anchor: string, iso: string, step: number): boolean {
   return d.getUTCDate() === Math.min(a.getUTCDate(), lastDay);
 }
 
-/** 완료 여부: 단일 업무(기간 업무 포함)는 시작일에 기록 */
+/** 완료 여부: 하루짜리 단일 업무는 원래 날짜, 기간 업무·반복 일정은 그 날짜(날짜별 개별 완료) */
 function isDone(t: Todo, iso: string): boolean {
-  return t.completed_dates.includes(t.repeat === "none" ? t.date : iso);
+  const multiDay = t.repeat === "none" && !!t.end_date && t.end_date > t.date;
+  return t.completed_dates.includes(t.repeat === "none" && !multiDay ? t.date : iso);
 }
 
 function occursOn(t: Todo, iso: string): boolean {
