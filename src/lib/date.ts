@@ -1,4 +1,4 @@
-import type { Repeat, TimeOverrides, Todo } from "./types";
+import { DEFAULT_CATEGORIES, WORK_SLOT, type Repeat, type TimeOverrides, type Todo } from "./types";
 import { isOffDay } from "./holidays";
 
 /** 로컬 타임존 기준 YYYY-MM-DD */
@@ -126,14 +126,49 @@ export function pruneOverrides(map: TimeOverrides, start: string, end: string | 
   return Object.fromEntries(Object.entries(map).filter(([k]) => k >= start && k <= end));
 }
 
-/** 반복 규칙을 고려해 todo가 특정 날짜에 발생하는지 (제외한 회차 skipped_dates는 발생하지 않음) */
-export function occursOn(todo: RangeLike & { skipped_dates?: string[] }, iso: string): boolean {
+/** 토·일요일인지 (공휴일은 포함하지 않음) */
+export function isWeekend(iso: string): boolean {
+  return weekdayIndex(iso) >= 5;
+}
+
+/** 평일 기준으로만 생성·노출하는 업무 일정인지: 1차 태그가 고정 슬롯 '업무'인 항목 */
+export function isWorkTodo(todo: { category?: string | null }): boolean {
+  return todo.category === DEFAULT_CATEGORIES[WORK_SLOT];
+}
+
+/**
+ * 반복 규칙을 고려해 todo가 특정 날짜에 발생하는지 (제외한 회차 skipped_dates는 발생하지 않음)
+ *
+ * 업무(1차 태그 '업무') 일정은 주말을 빼고 평일 기준으로 생성·노출. 다른 일정은 주말에도 그대로
+ * - 기간 업무: 기간 중 주말은 건너뜀. 사용자가 고른 시작일·종료일은 주말이어도 표시(완료 기준일 유지)
+ * - 매일: 토·일 제외 (사용자가 고른 시작일은 그대로)
+ * - 매월·분기·매년: 회차가 주말이면 다음 월요일로 미룸
+ * - 매주: 시작일 요일 그대로 (주말 요일을 직접 골랐다면 사용자 선택을 따름)
+ */
+export function occursOn(
+  todo: RangeLike & { skipped_dates?: string[]; category?: string | null },
+  iso: string,
+): boolean {
   if (iso < todo.date) return false;
+  const work = isWorkTodo(todo);
   const repeat: Repeat = todo.repeat;
-  // 단일 업무: 기간 업무면 시작일~종료일 내내 표시
-  if (repeat === "none") return iso <= rangeEnd(todo);
+  // 단일 업무: 기간 업무면 시작일~종료일 내내 표시 (업무는 중간 주말 제외)
+  if (repeat === "none") {
+    const end = rangeEnd(todo);
+    if (iso > end) return false;
+    return !work || iso === todo.date || iso === end || !isWeekend(iso);
+  }
   if (todo.skipped_dates?.includes(iso)) return false;
-  if (repeat === "daily") return true;
+  if (work && (repeat === "monthly" || repeat === "quarterly" || repeat === "yearly")) {
+    // 주말에 걸린 회차는 다음 월요일로. 시작일 자체는 사용자가 고른 날짜 그대로
+    if (iso === todo.date) return true;
+    if (isWeekend(iso)) return false;
+    const step = repeat === "quarterly" ? 3 : repeat === "yearly" ? 12 : 1;
+    const hit = (d: string) => d > todo.date && occursEveryMonths(todo.date, d, step);
+    if (hit(iso)) return true;
+    return weekdayIndex(iso) === 0 && (hit(addDays(iso, -2)) || hit(addDays(iso, -1)));
+  }
+  if (repeat === "daily") return !work || iso === todo.date || !isWeekend(iso);
   // 평일 반복: 토·일요일과 공휴일·대체공휴일에는 발생하지 않음
   // (사용자가 직접 고른 시작일은 휴무일이어도 그대로 표시)
   if (repeat === "weekdays") return iso === todo.date || !isOffDay(iso);

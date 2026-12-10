@@ -101,11 +101,35 @@ function isDone(t: Todo, iso: string): boolean {
   return t.completed_dates.includes(t.repeat === "none" && !multiDay ? t.date : iso);
 }
 
+/** 평일 기준으로만 생성·노출하는 업무 일정 (1차 태그 고정 슬롯 '업무') */
+const WORK_CATEGORY = "업무";
+const isWeekend = (iso: string) => weekdayIndex(iso) >= 5;
+const addDaysUtc = (iso: string, n: number) => {
+  const d = utc(iso);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
 function occursOn(t: Todo, iso: string): boolean {
   if (iso < t.date) return false;
-  if (t.repeat === "none") return iso <= (t.end_date ?? t.date);
+  const work = t.category === WORK_CATEGORY;
+  if (t.repeat === "none") {
+    // 업무 기간 일정은 중간 주말 제외 (사용자가 고른 시작일·종료일은 그대로)
+    const end = t.end_date && t.end_date > t.date ? t.end_date : t.date;
+    if (iso > end) return false;
+    return !work || iso === t.date || iso === end || !isWeekend(iso);
+  }
   if (t.skipped_dates.includes(iso)) return false;
-  if (t.repeat === "daily") return true;
+  if (work && (t.repeat === "monthly" || t.repeat === "quarterly" || t.repeat === "yearly")) {
+    // 주말에 걸린 회차는 다음 월요일로
+    if (iso === t.date) return true;
+    if (isWeekend(iso)) return false;
+    const step = t.repeat === "quarterly" ? 3 : t.repeat === "yearly" ? 12 : 1;
+    const hit = (d: string) => d > t.date && occursEveryMonths(t.date, d, step);
+    if (hit(iso)) return true;
+    return weekdayIndex(iso) === 0 && (hit(addDaysUtc(iso, -2)) || hit(addDaysUtc(iso, -1)));
+  }
+  if (t.repeat === "daily") return !work || iso === t.date || !isWeekend(iso);
   if (t.repeat === "weekdays") return weekdayIndex(iso) < 5;
   if (t.repeat === "weekly") return weekdayIndex(iso) === weekdayIndex(t.date);
   if (t.repeat === "quarterly") return occursEveryMonths(t.date, iso, 3);
