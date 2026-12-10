@@ -1,10 +1,14 @@
 -- 기간 업무의 날짜별 개별 완료 (Per-date Completion)
 --
 -- 기존: 기간 업무(시작일~종료일)는 어느 날짜에서 체크해도 시작일(date)에 완료를 기록 → 기간 전체가 완료로 보임
--- 변경: 기간 업무는 체크한 그 날짜만 todos.completed_dates(date[])에 기록. 컬럼은 001에서 이미 있음
+-- 변경: 기간 업무는 체크한 그 날짜만 todos.completed_dates에 기록. 컬럼은 001에서 이미 있음
 --   - 하루짜리 단일 일정: 지금처럼 date에 기록
 --   - 반복 일정: 지금처럼 회차 날짜에 기록
 --   - 기간 업무 전체 완료(이동 필요·금요일 이관 제외 기준) = 종료일(end_date)이 완료
+--
+-- 주의: 운영 DB의 completed_dates는 text[] ('YYYY-MM-DD' 문자열 배열)
+--   → date 값과 비교할 때는 to_char(..., 'YYYY-MM-DD')로 문자열로 바꿔 비교하고,
+--     날짜 계산이 필요하면 요소를 ::date로 바꿔 계산한 뒤 다시 문자열로 저장
 --
 -- 1) 시작일(date)만 바뀌고 completed_dates를 함께 보내지 않은 UPDATE(금요일 이관 등)는
 --    날짜별 완료를 같은 일수만큼 옮기고, 기간 밖 날짜는 지움
@@ -41,9 +45,15 @@ begin
     delta := new.date - old.date;
   end if;
 
-  select coalesce(array_agg(distinct d order by d), '{}')
+  -- text[] → date로 바꿔 옮기고, 기간 안의 날짜만 'YYYY-MM-DD' 문자열로 다시 저장
+  select coalesce(array_agg(distinct to_char(x.d, 'YYYY-MM-DD')
+                            order by to_char(x.d, 'YYYY-MM-DD')), '{}'::text[])
     into new.completed_dates
-    from (select c + delta as d from unnest(new.completed_dates) as c) as x
+    from (
+      select c::date + delta as d
+        from unnest(new.completed_dates::text[]) as c
+       where c ~ '^\d{4}-\d{2}-\d{2}$'
+    ) as x
    where x.d between new.date and new.end_date;
 
   return new;
@@ -72,7 +82,9 @@ begin
 
   new.due_date     := new.date;
   -- 기간 업무는 종료일이 완료되어야 전체 완료
-  new.is_completed := coalesce(coalesce(new.end_date, new.date) = any(new.completed_dates), false);
+  new.is_completed := coalesce(
+    to_char(coalesce(new.end_date, new.date), 'YYYY-MM-DD') = any (new.completed_dates::text[]),
+    false);
   new.updated_at   := now();
   return new;
 end $$;
@@ -99,7 +111,8 @@ begin
      where t.repeat = 'none'
        and t.date between v_monday and v_friday
        and coalesce(t.end_date, t.date) <= v_friday
-       and not (coalesce(t.end_date, t.date) = any (coalesce(t.completed_dates, '{}')))
+       and not (to_char(coalesce(t.end_date, t.date), 'YYYY-MM-DD')
+                = any (coalesce(t.completed_dates::text[], '{}'::text[])))
        and not (t.category = any (s.excluded_categories))
   )
   update public.todos t
@@ -129,16 +142,16 @@ begin
 
   update public.todos t
      set completed_dates = (
-       select coalesce(array_agg(g::date order by g), '{}')
+       select coalesce(array_agg(to_char(g, 'YYYY-MM-DD') order by g), '{}'::text[])
          from generate_series(t.date, greatest(t.date, least(t.end_date, kst_yesterday)), interval '1 day') as g
      )
    where t.repeat = 'none'
      and t.end_date is not null
      and t.end_date > t.date
-     and t.completed_dates = array[t.date];
+     and t.completed_dates::text[] = array[to_char(t.date, 'YYYY-MM-DD')];
 
   comment on column public.todos.completed_dates is
-    '완료한 날짜 목록. 하루짜리 = date, 반복 = 회차 날짜, 기간 업무 = 체크한 각 날짜 (per-date-v1)';
+    '완료한 날짜 목록(YYYY-MM-DD). 하루짜리 = date, 반복 = 회차 날짜, 기간 업무 = 체크한 각 날짜 (per-date-v1)';
 end $$;
 
 commit;
