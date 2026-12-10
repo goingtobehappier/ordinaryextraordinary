@@ -47,9 +47,6 @@ import { AllDayInline } from "./AllDayBanner";
 
 export const NEW_TODO_INPUT_ID = "cockpit-new-todo";
 
-/** 필터 바에 노출할 2차 태그 수 (최근 사용순) */
-const RECENT_TAG_LIMIT = 5;
-
 /** 태그 문자열 파싱. 비어 있으면 기본 태그(기타업무) */
 export function parseTags(raw: string): string[] {
   const tags = Array.from(
@@ -69,10 +66,7 @@ export function TodoBoard() {
   const selectedDate = useCockpit((s) => s.selectedDate);
   const setSelectedDate = useCockpit((s) => s.setSelectedDate);
   const allTodos = useCockpit((s) => s.todos);
-  const storedActiveTags = useCockpit((s) => s.activeTags);
-  const recentTags = useCockpit((s) => s.recentTags);
   const storedActiveCategories = useCockpit((s) => s.activeCategories);
-  const toggleTag = useCockpit((s) => s.toggleTag);
   const toggleCategory = useCockpit((s) => s.toggleCategory);
   const clearCategories = useCockpit((s) => s.clearCategories);
   const clearTags = useCockpit((s) => s.clearTags);
@@ -105,12 +99,7 @@ export function TodoBoard() {
     [allTodos, selectedDate],
   );
 
-  // 2차 태그: 전체 할 일 기준 최근 사용순 상위 5개만 노출
-  const visibleTags = useMemo(() => recentTags.slice(0, RECENT_TAG_LIMIT), [recentTags]);
-  // 노출되지 않은 태그가 필터로 남아 목록을 숨기지 않도록, 보이는 태그만 필터에 적용
-  // 모바일은 2차 태그 필터 줄을 숨기므로, 해제할 수 없는 2차 태그 필터는 적용하지 않음
-  // 1차 태그 필터는 모바일에서도 칩(일간: 이 헤더 / 주간: 주간 바)으로 보이므로 그대로 적용
-  const activeTags = isMobile ? [] : storedActiveTags.filter((t) => visibleTags.includes(t));
+  // 2차(#해시태그)는 필터 칩 없이 검색으로만 조회. 1차 태그 필터만 적용
   const activeCategories = useActiveCategoryFilter(storedActiveCategories);
 
   // 오늘을 볼 때만: 지난 날짜의 미완료 단일 일정을 원래 날짜 그대로 목록에 함께 표시 (타임블록에는 올리지 않음)
@@ -125,7 +114,6 @@ export function TodoBoard() {
   const q = query.trim().toLowerCase().replace(/^#/, "");
   const matches = (t: Todo) =>
     (activeCategories.length === 0 || activeCategories.includes(t.category)) &&
-    (activeTags.length === 0 || activeTags.some((tag) => t.tags.includes(tag))) &&
     (!q ||
       t.title.toLowerCase().includes(q) ||
       t.category.includes(q) ||
@@ -137,7 +125,7 @@ export function TodoBoard() {
   const listTodos = visibleCarry.length ? [...visible, ...visibleCarry] : visible;
 
   const doneCount = dayTodos.filter((t) => isDoneOn(t, selectedDate)).length;
-  const noFilter = activeTags.length === 0 && activeCategories.length === 0;
+  const noFilter = activeCategories.length === 0;
   const untimed = isMobile ? [...visible.filter((t) => !t.start_time), ...visibleCarry] : [];
 
   return (
@@ -205,9 +193,9 @@ export function TodoBoard() {
           <CategoryFilterChips value={activeCategories} onToggle={toggleCategory} onClear={clearCategories} className="w-full" />
         )}
 
-        {/* 태그 필터: 모바일(앱)에서는 줄 전체를 렌더링하지 않음 / 소형 화면: 아랫줄 전체 폭 + 가로 스크롤 / 데스크톱: 우측 정렬 */}
+        {/* 1차 태그 필터: 모바일(앱)에서는 렌더링하지 않음 / 소형 화면: 아랫줄 전체 폭 / 데스크톱: 우측 정렬. 2차 태그는 검색으로만 조회 */}
         {!isMobile && (
-        <div className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5 scroll-thin xl:ml-auto xl:w-auto xl:max-w-[66%]">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 pb-0.5 xl:ml-auto xl:w-auto xl:max-w-[66%]">
           <Tags className="size-4 shrink-0 text-ink-2" />
           <button
             onClick={clearTags}
@@ -235,12 +223,6 @@ export function TodoBoard() {
           >
             <Settings2 className="size-3.5" />
           </button>
-          <span className="mx-0.5 h-4 w-px shrink-0 bg-black/10" />
-          {visibleTags.map((tag) => (
-            <button key={tag} onClick={() => toggleTag(tag)} className="shrink-0">
-              <TagChip tag={tag} active={activeTags.includes(tag)} className="px-2.5 py-0.5 text-xs" />
-            </button>
-          ))}
         </div>
         )}
       </div>
