@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/todoDetails";
@@ -28,6 +28,7 @@ import { formatCombo } from "@/hooks/useHotkeys";
 import { GlassButton, GlassInput, GlassPanel, Kbd } from "@/components/ui/Glass";
 import { SplitHandle } from "@/components/ui/SplitHandle";
 import { useVerticalSplit } from "@/hooks/useVerticalSplit";
+import { useHorizontalSplit } from "@/hooks/useSplit";
 import { parseTags } from "./TodoBoard";
 import { DETAIL_RELOAD_EVENT } from "@/store/assistant";
 
@@ -60,6 +61,20 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     minTop: 120,
     minBottom: 100,
   });
+  /** 태블릿 패널·모달(md+): 세부 메모 ↔ 하위 작업 좌우 너비 */
+  const { bindContainer: colsContainer, ...cols } = useHorizontalSplit({
+    storageKey: "oe.split.detail-cols",
+    defaultRatio: 1.2 / 2.2,
+    minStart: 260,
+    minEnd: 220,
+  });
+  const bindSplitContainer = useCallback(
+    (el: HTMLElement | null) => {
+      splitContainer(el);
+      colsContainer(el);
+    },
+    [splitContainer, colsContainer],
+  );
   const styleOf = useCategoryStyle();
   const CATEGORIES = useCategoryLabels();
   const bumpRev = useCockpit((s) => s.bumpRev);
@@ -369,20 +384,20 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
       {/* 모바일·데스크톱 우측 열(좁은 폭): 메모(상) · 하위 작업(하) / 태블릿·모달: 좌우 */}
       {/* 상하로 쌓일 때는 경계선을 끌어 세부 메모 ↔ 하위 작업 높이를 조절 (더블클릭 = 기본 비율) */}
       <div
-        ref={splitContainer}
-        style={split.style}
+        ref={bindSplitContainer}
+        style={{ ...split.style, ...cols.style }}
         className={cn(
           "grid min-h-0 flex-1",
           side
             ? "[grid-template-rows:var(--split-rows)]"
-            : "max-md:[grid-template-rows:var(--split-rows)] md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:grid-rows-1",
+            : "max-md:[grid-template-rows:var(--split-rows)] md:[grid-template-columns:var(--split-cols)] md:grid-rows-1",
         )}
       >
         {/* 메모 + 속성 */}
         <div
           className={cn(
             "flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-4 py-4 scroll-thin",
-            side ? "py-3" : "sm:px-6 md:border-r md:border-black/5",
+            side ? "py-3" : "sm:px-6",
           )}
         >
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
@@ -525,6 +540,14 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
           label="세부 메모 · 하위 작업 높이 조절"
           className={side ? undefined : "md:hidden"}
         />
+        {!side && (
+          <SplitHandle
+            {...cols.handleProps}
+            line
+            label="세부 메모 · 하위 작업 너비 조절"
+            className="hidden md:flex"
+          />
+        )}
 
         {/* 하위 작업 */}
         <div className="flex min-h-0 min-w-0 flex-col px-4 py-4 sm:px-5">

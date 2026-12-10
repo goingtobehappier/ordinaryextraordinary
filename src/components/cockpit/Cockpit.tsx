@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { CircleAlert, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -28,6 +28,7 @@ import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DailyNote, FOCUS_NOTE_EVENT } from "./DailyNote";
 import { SplitHandle } from "@/components/ui/SplitHandle";
 import { useVerticalSplit } from "@/hooks/useVerticalSplit";
+import { useHorizontalSplit } from "@/hooks/useSplit";
 import { DayTaskPanel } from "./DayTaskPanel";
 import { SEARCH_INPUT_ID } from "./SearchBar";
 import { ShortcutSettings } from "./ShortcutSettings";
@@ -257,6 +258,23 @@ function CockpitApp({ user }: { user: CockpitUser }) {
 
   /** 월간 우측 열(데스크톱): 과업 리스트 ↔ 메모 높이 비율 */
   const { bindContainer: monthSplitContainer, ...monthSplit } = useVerticalSplit({ storageKey: "oe.split.month-side", minTop: 100, minBottom: 100, handleSize: 20 });
+  /** 월간 우측(태블릿): 과업 리스트 ↔ 메모 너비 비율 */
+  const { bindContainer: monthColsContainer, ...monthCols } = useHorizontalSplit({ storageKey: "oe.split.month-side-cols", minStart: 240, minEnd: 240, handleSize: 16 });
+  const bindMonthContainer = useCallback(
+    (el: HTMLElement | null) => {
+      monthSplitContainer(el);
+      monthColsContainer(el);
+    },
+    [monthSplitContainer, monthColsContainer],
+  );
+  /** 데스크톱 2열: 좌측(할 일·타임블록) ↔ 우측(메모·상세) 너비 비율 */
+  const { bindContainer: mainSplitContainer, ...mainSplit } = useHorizontalSplit({
+    storageKey: "oe.split.main-cols",
+    defaultRatio: 0.7,
+    minStart: 560,
+    minEnd: 300,
+    handleSize: 20,
+  });
   const detailOpen = !!selectedTodoId && !isFullView(view);
   /** 데스크톱: 상세 패널이 메모 작성 영역 자리를 같은 크기로 대신 씀 */
   const sideDetail = isDesktop && detailOpen;
@@ -298,7 +316,12 @@ function CockpitApp({ user }: { user: CockpitUser }) {
     >
       <Header user={user} />
 
-      <main className="flex min-w-0 flex-col gap-3 sm:gap-4 lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:gap-5 print:block">
+      {/* 데스크톱: 좌·우 열 사이 간격 자리를 핸들로 써서 너비 조절 (더블클릭 = 기본 7:3) */}
+      <main
+        ref={mainSplitContainer}
+        style={mainSplit.style}
+        className="flex min-w-0 flex-col gap-3 sm:gap-4 lg:grid lg:min-h-0 lg:flex-1 lg:gap-0 lg:[grid-template-columns:var(--split-cols)] print:block"
+      >
         <div className="flex min-w-0 flex-col gap-3 sm:gap-4 lg:min-h-0 lg:gap-5 print:block">
           {view === "week" && <WeekBar />}
           {view === "search" ? (
@@ -326,20 +349,23 @@ function CockpitApp({ user }: { user: CockpitUser }) {
           )}
         </div>
 
+        <SplitHandle {...mainSplit.handleProps} label="좌측 · 우측 열 너비 조절" className="hidden lg:flex" />
+
         {/* 우측 열: 메모(월간은 과업 리스트 + 메모) 위, 데스크톱에서는 그 아래에 상세 패널이 열림
             좌측 할 일 목록·타임블록은 가리지 않고, 메모와 상세가 각자 내부 스크롤 */}
         <div className="flex min-w-0 flex-col lg:min-h-0">
           {view === "month" ? (
             // 월간 보기: 우측 = 선택 날짜의 과업 리스트(상단) + Daily Memopad(하단)
             // 모바일: 상하 / 태블릿: 좌우 2열 / 데스크톱: 우측 열 안에서 상하
-            // 데스크톱: 과업 리스트 ↔ 메모(상세) 경계선을 끌어 높이 조절 (간격 자리를 핸들로 씀)
+            // 태블릿: 좌우 경계선으로 너비 조절 / 데스크톱: 과업 리스트 ↔ 메모(상세) 경계선으로 높이 조절 (간격 자리를 핸들로 씀)
             <div
-              ref={monthSplitContainer}
-              style={monthSplit.style}
-              className="grid h-[900px] min-w-0 grid-rows-2 gap-3 sm:gap-4 md:h-[480px] md:grid-cols-2 md:grid-rows-1 lg:h-auto lg:min-h-0 lg:flex-1 lg:grid-cols-1 lg:gap-0 lg:[grid-template-rows:var(--split-rows)]"
+              ref={bindMonthContainer}
+              style={{ ...monthSplit.style, ...monthCols.style }}
+              className="grid h-[900px] min-w-0 grid-rows-2 gap-3 sm:gap-4 md:h-[480px] md:grid-rows-1 md:gap-0 md:[grid-template-columns:var(--split-cols)] lg:h-auto lg:min-h-0 lg:flex-1 lg:grid-cols-1 lg:[grid-template-rows:var(--split-rows)]"
             >
               <DayTaskPanel />
               <SplitHandle {...monthSplit.handleProps} label="과업 리스트 · 메모 높이 조절" className="hidden lg:flex" />
+              <SplitHandle {...monthCols.handleProps} label="과업 리스트 · 메모 너비 조절" className="hidden md:flex lg:hidden" />
               {memoSlot()}
               {detailSlot()}
             </div>

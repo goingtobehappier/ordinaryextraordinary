@@ -32,6 +32,7 @@ import { HolidayBadge } from "./HolidayBadge";
 import { formatCombo } from "@/hooks/useHotkeys";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useVerticalSplit } from "@/hooks/useVerticalSplit";
+import { useHorizontalSplit } from "@/hooks/useSplit";
 import { SplitHandle } from "@/components/ui/SplitHandle";
 import { CategoryBadge, GlassButton, GlassInput, GlassPanel, Kbd, TagChip } from "@/components/ui/Glass";
 import { CategoryPicker } from "./CategoryPicker";
@@ -82,6 +83,13 @@ export function TodoBoard() {
     minTop: 80,
     minBottom: 160,
     handleSize: 16,
+  });
+  /** 태블릿 이상: 할 일 목록 ↔ 타임블록 너비 (더블클릭 = 기본 11:9) */
+  const { bindContainer: listSplitContainer, ...listSplit } = useHorizontalSplit({
+    storageKey: "oe.split.list-timeblocks",
+    defaultRatio: 0.55,
+    minStart: 240,
+    minEnd: 220,
   });
   const startDraft = useAssistant((s) => s.startDraft);
 
@@ -252,8 +260,13 @@ export function TodoBoard() {
         </div>
       ) : (
         // 태블릿 이상: 목록 · 타임블록 좌우
-        <div className="grid min-h-0 flex-1 grid-rows-1 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
+        <div
+          ref={listSplitContainer}
+          style={listSplit.style}
+          className="grid min-h-0 flex-1 grid-rows-1 md:[grid-template-columns:var(--split-cols)]"
+        >
           <TodoList todos={listTodos} date={selectedDate} emptyFiltered={dayTodos.length + carryOver.length > 0} />
+          <SplitHandle {...listSplit.handleProps} label="할 일 목록 · 타임블록 너비 조절" className="hidden md:flex" />
           <TimeBlocks
             todos={visible}
             date={selectedDate}
