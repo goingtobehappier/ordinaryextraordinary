@@ -40,6 +40,7 @@ import { useAllDay } from "@/store/allDay";
 import { useCategories } from "@/store/categories";
 import { CategoryEditor } from "./CategoryEditor";
 import { RepeatScopeDialog } from "./RepeatScopeDialog";
+import { AllDayEndDialog } from "./AllDayEndDialog";
 import { FloatingAssistant, useAssistantHotkey } from "./FloatingAssistant";
 
 const noopSubscribe = () => () => {};
@@ -388,6 +389,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       {calendarOpen && <CalendarSyncModal />}
       {categoryEditorOpen && <CategoryEditor />}
       <RepeatScopeDialog />
+      <AllDayEndDialog />
       <TaskReminders userId={user.id} />
       <FloatingAssistant />
       <OnboardingTour userId={user.id} />

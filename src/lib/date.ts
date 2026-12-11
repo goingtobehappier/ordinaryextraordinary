@@ -199,6 +199,19 @@ export function occurrenceDate(todo: RangeLike, viewDate: string): string {
   return viewDate < todo.date ? todo.date : viewDate > end ? end : viewDate;
 }
 
+/** 여러 날에 걸친 종일 기간 일정인지 (완료하면 기간 전체가 함께 완료) */
+export function isAllDaySpan(todo: Todo): boolean {
+  return todo.is_all_day && todo.repeat === "none" && isMultiDay(todo);
+}
+
+/** 기간 일정이 실제로 보이는 날짜 목록 (업무 태그는 중간 주말 제외 규칙 그대로) */
+export function spanDates(todo: Todo): string[] {
+  const out: string[] = [];
+  const end = rangeEnd(todo);
+  for (let d = todo.date; d <= end; d = addDays(d, 1)) if (occursOn(todo, d)) out.push(d);
+  return out;
+}
+
 /** 특정 날짜 기준 완료 여부. 기간 업무는 그 날짜가 completed_dates에 있어야 완료 */
 export function isDoneOn(
   todo: Pick<Todo, "completed_dates" | "date" | "repeat"> & { end_date?: string | null },

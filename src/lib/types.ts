@@ -109,9 +109,6 @@ export function normalizeTodo(row: Record<string, unknown>): Todo {
   };
 }
 
-/** 월간 달력에서 연결 바(Span Bar)로 그리는 1차 태그 (종일 일정만) */
-export const SPAN_BAR_CATEGORY = "개인";
-
 export type Subtask = { id: string; text: string; done: boolean };
 
 export type TodoDetail = {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Flag, Loader2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Flag, Loader2 } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import {
   WEEKDAY_KO,
@@ -20,7 +20,7 @@ import {
   todayISO,
 } from "@/lib/date";
 import { startTodoDrag } from "@/lib/dnd";
-import { DEADLINE_SLOT, SPAN_BAR_CATEGORY, type Todo } from "@/lib/types";
+import { DEADLINE_SLOT, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
 import { getKoreanHoliday } from "@/lib/holidays";
@@ -37,8 +37,11 @@ const MAX_ITEMS = 3;
 /** 한 주 행에 쌓는 연결 바 최대 줄 수 (넘치는 바는 그 날짜의 '+N건 더보기'에 합산) */
 const MAX_LANES = 3;
 
-/** 연결 바로 그리는 일정: 1차 태그 '개인'인 종일 일정만 (시간 지정·다른 태그는 기존 목록 표시) */
-const isSpanTodo = (t: Todo) => t.is_all_day && t.category === SPAN_BAR_CATEGORY;
+/**
+ * 연결 바로 그리는 일정: 종일 일정 전부(1차 태그 무관). 기간·연속 일정은 여러 칸을 잇는 한 줄 바,
+ * 하루짜리는 한 칸 바. 시간 지정 일정은 기존처럼 칸 목록에 시간과 함께 표시
+ */
+const isSpanTodo = (t: Todo) => t.is_all_day;
 
 /** 한 주 행 안의 연결 바 조각 */
 type SpanSegment = {
@@ -126,6 +129,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
   const selectedTodoId = useCockpit((s) => s.selectedTodoId);
   const setView = useCockpit((s) => s.setView);
   const todos = useCockpit((s) => s.todos);
+  const toggleDone = useCockpit((s) => s.toggleDone);
   const hideCompleted = useCockpit((s) => s.hideCompleted);
   const loading = useCockpit((s) => s.loading);
   const dropToDate = useDropToDate();
@@ -248,14 +252,12 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                 const dayItems = todos.filter((t) => occursOn(t, iso) && matchesFilter(t)).map((t) => timedOn(t, iso));
                 // 완료 숨김(기본): 좁은 칸에는 남은 일만. 마감 표시는 원래도 미완료 기준
                 const shownAll = hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems;
-                // '개인' 종일 일정은 연결 바로 그리므로 칸 목록에서 제외 (중복 표시 방지)
+                // 종일 일정은 연결 바로 그리므로 칸 목록에서 제외 (날짜마다 제목이 중복되지 않게)
                 const items = shownAll
                   .filter((t) => !isSpanTodo(t))
                   .sort(
                     (a, b) =>
-                      // 종일 일정이 먼저, 그다음 시간순
-                      (a.is_all_day ? -1 : (timeToMinutes(a.start_time) ?? 9999)) -
-                        (b.is_all_day ? -1 : (timeToMinutes(b.start_time) ?? 9999)) ||
+                      (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||
                       a.created_at.localeCompare(b.created_at),
                   );
                 const allDay = allDayOn(iso);
@@ -372,7 +374,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                             e.stopPropagation();
                             pickTodo(t, iso);
                           }}
-                          title={`${t.title}${t.is_all_day ? " · 종일" : ""}${
+                          title={`${t.title}${
                             isMultiDay(t)
                               ? ` · 기간 ${rangeLabel(t)} · 끌어서 기간 이동`
                               : t.repeat === "none"
@@ -385,11 +387,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                           )}
                         >
                           <span className={cn("size-1.5 shrink-0 rounded-full", styleOf(t.category).dot)} />
-                          {t.is_all_day ? (
-                            <span className="shrink-0 text-[10px] font-semibold text-ink-2">종일</span>
-                          ) : (
-                            t.start_time && <span className="shrink-0 font-semibold tabular-nums">{shortTime(t.start_time)}</span>
-                          )}
+                          {t.start_time && <span className="shrink-0 font-semibold tabular-nums">{shortTime(t.start_time)}</span>}
                           <span className={cn("truncate", isDoneOn(t, iso) && "text-ink-2 line-through")}>{t.title}</span>
                           <EndHandle todo={t} className={styleOf(t.category).text} />
                         </li>
@@ -405,7 +403,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                 ];
               })}
 
-              {/* '개인' 종일 일정 연결 바: 칸을 가로질러 한 줄로, 주 행이 바뀌면 다음 행 첫 칸에서 이어짐 */}
+              {/* 종일 일정 연결 바: 칸을 가로질러 한 줄로, 주 행이 바뀌면 다음 행 첫 칸에서 이어짐 */}
               {shownSegments.map((seg) => {
                 const t = seg.todo;
                 const style = styleOf(t.category);
@@ -459,9 +457,29 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                       seg.done && "opacity-60",
                     )}
                   >
+                    {/* 완료 체크: 바 안 왼쪽 끝에 고정 (바와 같은 줄이라 클릭 영역이 어긋나지 않음)
+                        기간 일정은 이 조각의 마지막 날 기준 → 기간 끝이 아니면 확인 창, 끝이면 바로 기간 전체 완료 */}
+                    <button
+                      type="button"
+                      draggable={false}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleDone(t, week[seg.end]);
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      aria-label={seg.done ? `${t.title} 완료 취소` : `${t.title} 완료`}
+                      title={seg.done ? "완료 취소" : isMultiDay(t) ? "기간 전체 완료" : "완료"}
+                      className={cn(
+                        "ml-0.5 hidden size-3 shrink-0 items-center justify-center rounded-full border outline-none sm:flex",
+                        "focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+                        seg.done ? "border-apple-mint bg-apple-mint" : "border-current bg-white/70 hover:bg-white",
+                      )}
+                    >
+                      <Check className={cn("size-2 text-white", !seg.done && "opacity-0")} strokeWidth={3.5} />
+                    </button>
                     <span
                       className={cn(
-                        "hidden min-w-0 truncate px-1.5 text-[11px] font-semibold leading-none sm:block",
+                        "hidden min-w-0 truncate px-1 text-[11px] font-semibold leading-none sm:block",
                         seg.done && "line-through",
                       )}
                     >

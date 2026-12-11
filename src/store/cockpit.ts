@@ -7,12 +7,14 @@ import {
   addDays,
   addMonths,
   daysBetween,
+  isAllDaySpan,
   isDoneOn,
   isMultiDay,
   isOverdue,
   occurrenceDate,
   remapCompleted,
   occursOn,
+  spanDates,
   pruneOverrides,
   rangeEnd,
   shiftOverrides,
@@ -155,6 +157,8 @@ export type TodoPatch = Partial<
 export type ScheduleChange = { date?: string; start_time?: string | null; end_time?: string | null };
 /** 반복 일정 변경 범위: 이번 회차만 / 모든 반복 일정 */
 export type RepeatScope = "this" | "all";
+/** 종일 기간 일정 중간 날짜 종료 확인 대기 */
+export type EndPrompt = { todo: Todo; date: string };
 /** 반복 일정 변경 범위 선택 대기 중인 요청 */
 export type RepeatPrompt = { todo: Todo; occDate: string; change: ScheduleChange };
 
@@ -241,6 +245,8 @@ type CockpitState = {
   hideCompleted: boolean;
   /** 반복 일정 이동 시 범위 선택 대기 (RepeatScopeDialog가 표시) */
   repeatPrompt: RepeatPrompt | null;
+  /** 종일 기간 일정을 마지막 날이 아닌 날짜에서 완료하려 할 때 확인 대기 (AllDayEndDialog가 표시) */
+  endPrompt: EndPrompt | null;
 
   todos: Todo[];
   overdue: Todo[];
@@ -308,7 +314,13 @@ type CockpitState = {
   /** 범위 선택 창의 결과 처리 (null = 취소: 아무것도 바꾸지 않음) */
   resolveRepeatPrompt: (scope: RepeatScope | null) => Promise<void>;
   rescheduleRepeat: (todo: Todo, occDate: string, change: ScheduleChange, scope: RepeatScope) => Promise<void>;
-  toggleDone: (todo: Todo, date: string) => Promise<void>;
+  /**
+   * 완료 토글. 종일 기간 일정은 기간 전체를 함께 완료/취소하며,
+   * 마지막 날이 아닌 날짜에서 완료하면 확인 창(endPrompt)을 먼저 띄움 (confirmed = 확인 후 호출)
+   */
+  toggleDone: (todo: Todo, date: string, confirmed?: boolean) => Promise<void>;
+  /** 종일 기간 일정 종료 확인 결과 (false = 취소: 아무것도 바꾸지 않음) */
+  resolveEndPrompt: (ok: boolean) => Promise<void>;
   /**
    * 반복 일정의 한 회차만 건너뛰기: 마스터 행의 skipped_dates에 회차 날짜를 기록 (규칙·다른 회차는 그대로).
    * 성공하면 true. 해당 날짜에 발생하지 않는 회차거나 단일 일정이면 아무것도 하지 않고 false
@@ -439,6 +451,7 @@ export const useCockpit = create<CockpitState>()(
       shortcutsOpen: false,
       hideCompleted: true,
       repeatPrompt: null,
+      endPrompt: null,
 
       todos: [],
       overdue: [],
@@ -917,15 +930,42 @@ export const useCockpit = create<CockpitState>()(
         }));
       },
 
-      toggleDone: async (todo, date) => {
+      toggleDone: async (todo, date, confirmed = false) => {
         // 이동 필요 목록에서만 불러온(캐시 밖) 항목도 완료 후 상세 패널에서 계속 보이도록 추가
         if (!get().todos.some((t) => t.id === todo.id)) set((s) => ({ todos: [...s.todos, todo] }));
+        // 종일 기간 일정: 기간 전체를 하나의 일정으로 완료/취소
+        if (isAllDaySpan(todo)) {
+          const key = occurrenceDate(todo, date);
+          if (isDoneOn(todo, key)) {
+            const span = new Set(spanDates(todo));
+            await get().updateTodo(todo.id, { completed_dates: todo.completed_dates.filter((d) => !span.has(d)) });
+            return;
+          }
+          // 마지막 날이 아니면 실수로 통째로 끝내지 않도록 먼저 확인
+          if (key !== rangeEnd(todo) && !confirmed) {
+            set({ endPrompt: { todo, date: key } });
+            return;
+          }
+          await get().updateTodo(todo.id, {
+            completed_dates: [...new Set([...todo.completed_dates, ...spanDates(todo)])].sort(),
+          });
+          return;
+        }
         // 하루짜리 단일 업무는 원래 날짜에, 기간 업무는 체크한 그 날짜에만 기록 (날짜별 개별 완료)
         const key = occurrenceDate(todo, date);
         const completed_dates = isDoneOn(todo, key)
           ? todo.completed_dates.filter((d) => d !== key)
           : [...todo.completed_dates, key];
         await get().updateTodo(todo.id, { completed_dates });
+      },
+
+      resolveEndPrompt: async (ok) => {
+        const req = get().endPrompt;
+        set({ endPrompt: null });
+        if (!req || !ok) return;
+        // 창이 떠 있는 동안 바뀌었을 수 있으므로 최신 값 기준
+        const latest = get().todos.find((t) => t.id === req.todo.id) ?? req.todo;
+        await get().toggleDone(latest, req.date, true);
       },
 
       skipOccurrence: async (todo, occDate) => {
