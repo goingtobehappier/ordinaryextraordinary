@@ -13,7 +13,7 @@ import { useAssistant } from "@/store/assistant";
 import { AssistantChat } from "./AssistantChat";
 import { MobileManagerScreen, MobileTabBar } from "./MobileTabBar";
 import { MobileMonthScreen } from "./MobileMonthScreen";
-import { addDays, monthGrid, startOfWeek, todayISO } from "@/lib/date";
+import { addDays, monthGrid, todayISO } from "@/lib/date";
 import type { CockpitUser } from "@/lib/types";
 import { GlassPanel } from "@/components/ui/Glass";
 import { Header } from "./Header";
@@ -110,6 +110,7 @@ function clearUserData(userId: string | null) {
     loadedRange: null,
     selectedTodoId: null,
     selectedDate: todayISO(),
+    weekStart: todayISO(),
   });
   useAllDay.getState().reset();
   useCategories.getState().reset();
@@ -158,6 +159,7 @@ export function Cockpit({ user }: { user: CockpitUser }) {
 
 function CockpitApp({ user }: { user: CockpitUser }) {
   const selectedDate = useCockpit((s) => s.selectedDate);
+  const weekStart = useCockpit((s) => s.weekStart);
   const selectedTodoId = useCockpit((s) => s.selectedTodoId);
   const shortcuts = useCockpit((s) => s.shortcuts);
   const shortcutsOpen = useCockpit((s) => s.shortcutsOpen);
@@ -192,9 +194,10 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       const grid = monthGrid(selectedDate);
       return [grid[0], grid[grid.length - 1]];
     }
-    const start = startOfWeek(selectedDate);
-    return [start, addDays(start, 6)];
-  }, [monthRange, selectedDate]);
+    // 일간·주간: 상단 7일 스트립(기준일 ~ +6일). 선택 날짜는 항상 스트립 안이지만 안전하게 함께 포함
+    const end = addDays(weekStart, 6);
+    return [selectedDate < weekStart ? selectedDate : weekStart, selectedDate > end ? selectedDate : end];
+  }, [monthRange, selectedDate, weekStart]);
 
   // 할 일: 보이는 범위 + 기준 날짜 앞뒤 2개월을 캐시. 날짜·월·주를 옮겨 캐시 밖으로 나가면 빠진 구간만 추가 조회
   // (같은 주 안에서 달이 바뀌는 경우도 잡도록 기준 월도 의존성에 포함)
@@ -235,7 +238,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       focusSearch: () => focusById(SEARCH_INPUT_ID),
       prevDay: () => s().shiftDate(-1),
       nextDay: () => s().shiftDate(1),
-      goToday: () => s().setSelectedDate(todayISO()),
+      goToday: () => s().goToday(),
       viewDay: () => s().setView("day"),
       viewWeek: () => s().setView("week"),
       viewMonth: () => s().setView("month"),

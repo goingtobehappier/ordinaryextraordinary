@@ -108,6 +108,8 @@ export function rangeLabel(todo: RangeLike, today = todayISO()): string {
  * 있으면 그 시간을, 없으면 기본 시간(start_time·end_time)을 그대로 씀
  */
 export function timedOn<T extends Todo>(todo: T, iso: string): T {
+  // 종일 일정은 날짜별 시간도 없음
+  if (todo.is_all_day) return todo;
   const o = isMultiDay(todo) ? todo.date_time_overrides?.[iso] : undefined;
   if (!o) return todo;
   if (o.start_time === todo.start_time && o.end_time === todo.end_time) return todo;

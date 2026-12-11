@@ -126,6 +126,8 @@ export type NewTodoInput = {
   end_time: string | null;
   tags: string[];
   repeat: Repeat;
+  /** 종일 일정 (true면 시간 없이 저장) */
+  is_all_day?: boolean;
 };
 
 export type TodoPatch = Partial<
@@ -142,6 +144,7 @@ export type TodoPatch = Partial<
     | "completed_dates"
     | "skipped_dates"
     | "date_time_overrides"
+    | "is_all_day"
     | "ai_tags"
     | "used_tools"
     | "retrospective_memo"
@@ -172,6 +175,9 @@ function describeTodoError(e: { code?: string; message: string }): string {
   if ((e.code === "PGRST204" || e.code === "42703") && /date_time_overrides/.test(e.message)) {
     return "기간 업무의 날짜별 시간에 필요한 컬럼이 없습니다. supabase/migrations/020_todo_date_time_overrides.sql을 실행해 주세요.";
   }
+  if ((e.code === "PGRST204" || e.code === "42703") && /is_all_day/.test(e.message)) {
+    return "종일 일정에 필요한 컬럼이 없습니다. supabase/migrations/022_todo_all_day.sql을 실행해 주세요.";
+  }
   if ((e.code === "PGRST204" || e.code === "42703") && /skipped_dates/.test(e.message)) {
     return "'이번 일정만 변경'에 필요한 컬럼이 없습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
   }
@@ -183,6 +189,26 @@ function describeTodoError(e: { code?: string; message: string }): string {
  * 이미 지운 과업에 저장을 시도해 '저장 실패' 알림을 띄우지 않도록 확인용으로 씀
  */
 const deletedIds = new Set<string>();
+
+/**
+ * 종일 ↔ 시간 지정 상태를 한 패치 안에서 일관되게 맞춤
+ * - 종일로 바꾸면 시간·날짜별 시간을 비움 (HH:MM이 남지 않게)
+ * - 종일 일정에 시간을 넣으면(타임블록 드롭·상세 패널 시간 입력) 종일을 해제
+ * 종일 컬럼은 실제로 바뀔 때만 보냄 → 022 마이그레이션 전 DB에서도 기존 저장이 그대로 동작
+ */
+function withAllDayRule(todo: Todo | undefined, patch: TodoPatch): TodoPatch {
+  if (patch.is_all_day === true) {
+    const next: TodoPatch = { ...patch, start_time: null, end_time: null };
+    if (todo && Object.keys(todo.date_time_overrides).length) next.date_time_overrides = {};
+    return next;
+  }
+  if (patch.is_all_day === undefined && todo?.is_all_day) {
+    const timed =
+      !!patch.start_time || Object.values(patch.date_time_overrides ?? {}).some((o) => !!o.start_time);
+    if (timed) return { ...patch, is_all_day: false };
+  }
+  return patch;
+}
 export const isTodoDeleted = (id: string) => deletedIds.has(id);
 
 type CockpitState = {
@@ -196,6 +222,11 @@ type CockpitState = {
   /** 데이터 변경 카운터 (검색 결과 등 외부 목록 재조회용) */
   rev: number;
   selectedDate: string;
+  /**
+   * 상단 7일 스트립의 기준일(첫째 날). 스트립 = weekStart ~ weekStart + 6일.
+   * 기본은 오늘. 선택한 날짜가 스트립 밖으로 나가면 그 날짜가 새 기준일 (저장하지 않음 → 새로고침 시 오늘)
+   */
+  weekStart: string;
   selectedTodoId: string | null;
   activeTags: string[];
   activeCategories: Category[];
@@ -236,6 +267,10 @@ type CockpitState = {
   ensureTodo: (todo: Todo) => void;
   setSelectedDate: (date: string) => void;
   shiftDate: (days: number) => void;
+  /** 7일 스트립을 7일 단위로 이전/다음 (선택 날짜도 같은 칸 위치 그대로 함께 이동) */
+  shiftWeek: (weeks: number) => void;
+  /** 오늘로: 선택 날짜·스트립 기준일을 모두 오늘로 */
+  goToday: () => void;
   selectTodo: (id: string | null) => void;
   toggleTag: (tag: string) => void;
   toggleCategory: (c: Category) => void;
@@ -316,6 +351,12 @@ const isMissingEndDate = (e: { code?: string; message: string } | null) =>
 
 const supabase = () => createClient();
 
+/** 7일 스트립 일수 */
+export const WEEK_WINDOW_DAYS = 7;
+/** date가 기준일 start부터 7일(start ~ start + 6) 안에 있는지 */
+export const inWeekWindow = (start: string, date: string) =>
+  date >= start && date <= addDays(start, WEEK_WINDOW_DAYS - 1);
+
 // ───────────────────────── 캘린더 조회 캐시 ─────────────────────────
 /** 기준 날짜 앞뒤로 미리 불러올 개월 수 */
 const WINDOW_MONTHS = 2;
@@ -387,6 +428,7 @@ export const useCockpit = create<CockpitState>()(
       summaryRange: defaultSearchRange(),
       rev: 0,
       selectedDate: todayISO(),
+      weekStart: todayISO(),
       selectedTodoId: null,
       activeTags: [],
       activeCategories: [],
@@ -418,6 +460,7 @@ export const useCockpit = create<CockpitState>()(
           view: "week",
           prevView: "week",
           selectedDate: todayISO(),
+          weekStart: todayISO(),
           selectedTodoId: null,
           searchQuery: "",
           shortcutsOpen: false,
@@ -428,8 +471,27 @@ export const useCockpit = create<CockpitState>()(
       bumpRev: () => set((s) => ({ rev: s.rev + 1 })),
       ensureTodo: (todo) =>
         set((s) => (s.todos.some((t) => t.id === todo.id) ? s : { todos: [...s.todos, todo] })),
-      setSelectedDate: (date) => set({ selectedDate: date, selectedTodoId: null }),
+      // 스트립 안의 날짜를 고르면 스트립은 그대로, 밖의 날짜(월간·검색·하루 이동 등)를 고르면 그 날짜부터 7일
+      setSelectedDate: (date) =>
+        set((s) => ({
+          selectedDate: date,
+          selectedTodoId: null,
+          weekStart: inWeekWindow(s.weekStart, date) ? s.weekStart : date,
+        })),
       shiftDate: (days) => get().setSelectedDate(addDays(get().selectedDate, days)),
+      shiftWeek: (weeks) =>
+        set((s) => ({
+          weekStart: addDays(s.weekStart, 7 * weeks),
+          // 선택이 스트립 밖에 있던 예외 상황에서도 새 스트립 안에 들어오도록 첫째 날로
+          selectedDate: inWeekWindow(s.weekStart, s.selectedDate)
+            ? addDays(s.selectedDate, 7 * weeks)
+            : addDays(s.weekStart, 7 * weeks),
+          selectedTodoId: null,
+        })),
+      goToday: () => {
+        const today = todayISO();
+        set({ selectedDate: today, weekStart: today, selectedTodoId: null });
+      },
       selectTodo: (id) => set({ selectedTodoId: id }),
       toggleTag: (tag) =>
         set((s) => ({
@@ -570,8 +632,10 @@ export const useCockpit = create<CockpitState>()(
           return null;
         }
         // 종료일이 없으면 컬럼을 보내지 않음 (019 마이그레이션 전 DB에서도 추가 가능)
-        const { end_date, ...rest } = input;
-        const row = end_date && end_date > input.date && input.repeat === "none" ? { ...rest, end_date } : rest;
+        const { end_date, is_all_day, ...rest } = input;
+        const ranged = end_date && end_date > input.date && input.repeat === "none" ? { ...rest, end_date } : rest;
+        // 종일 일정: 시간 없이 저장. 종일이 아니면 컬럼을 보내지 않음 (022 마이그레이션 전 DB에서도 추가 가능)
+        const row = is_all_day ? { ...ranged, start_time: null, end_time: null, is_all_day: true } : ranged;
         const { data, error } = await supabase()
           .from("todos")
           .insert({ ...row, user_id: userId, tags: requireTags(input.tags) })
@@ -592,9 +656,10 @@ export const useCockpit = create<CockpitState>()(
       },
 
       updateTodo: async (id, rawPatch) => {
-        const patch = rawPatch.tags ? { ...rawPatch, tags: requireTags(rawPatch.tags) } : rawPatch;
+        const tagged = rawPatch.tags ? { ...rawPatch, tags: requireTags(rawPatch.tags) } : rawPatch;
         const prev = get().todos;
         const prevTodo = prev.find((t) => t.id === id);
+        const patch = withAllDayRule(prevTodo ?? get().overdue.find((t) => t.id === id), tagged);
         const prevOver = get().overdue.find((t) => t.id === id);
         const apply = (t: Todo) => (t.id === id ? { ...t, ...patch } : t);
         // 이 할 일에 새로 등록된 태그만 최근 사용으로 올림
@@ -817,6 +882,8 @@ export const useCockpit = create<CockpitState>()(
             date: newDate,
             start_time,
             end_time,
+            // 종일 반복 일정의 날짜만 옮긴 회차는 종일 유지 (시간을 정했으면 시간 지정 일정)
+            ...(todo.is_all_day && !start_time ? { is_all_day: true } : {}),
             repeat: "none",
             completed_dates: wasDone ? [newDate] : [],
           })

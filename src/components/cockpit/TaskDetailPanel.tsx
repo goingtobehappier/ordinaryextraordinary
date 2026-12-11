@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
+import { CalendarDays, CalendarRange, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/todoDetails";
 import { DETAIL_REMOTE_EVENT, type RemoteDetail } from "@/hooks/useRealtimeSync";
@@ -445,26 +445,43 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
             ) : (
               <span className="whitespace-nowrap rounded-md bg-black/5 px-2 py-1">{formatLong(todo.date)} 시작</span>
             )}
-            <label
-              className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5"
-              title={perDateTime ? `${formatLong(timeDate)}의 시간만 바뀝니다 (기간 업무는 날짜마다 시간을 따로 정할 수 있음)` : undefined}
+            {/* 종일 일정: 켜면 시간을 비우고 시간 없이 저장, 끄면 시간을 다시 지정할 수 있음 */}
+            <button
+              type="button"
+              aria-pressed={todo.is_all_day}
+              onClick={() => void updateTodo(todo.id, { is_all_day: !todo.is_all_day })}
+              title={todo.is_all_day ? "종일 해제 (시간 지정 가능)" : "종일 일정으로 지정 (시간 없이 저장)"}
+              className={cn(
+                "flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 font-medium outline-none transition-colors",
+                "focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+                todo.is_all_day ? "bg-apple-blue text-white" : "bg-black/5 text-ink hover:bg-black/10",
+              )}
             >
-              <Clock className="size-3" />
-              {perDateTime && <span className="whitespace-nowrap tabular-nums text-ink-2">{shortMonthDay(timeDate)}</span>}
-              <TimeField
-                value={shortTime(timed.start_time)}
-                live={todo.repeat === "none"}
-                onCommit={(v) => commitTime("start_time", v)}
-                aria-label="시작 시간"
-              />
-              –
-              <TimeField
-                value={shortTime(timed.end_time)}
-                live={todo.repeat === "none"}
-                onCommit={(v) => commitTime("end_time", v)}
-                aria-label="종료 시간"
-              />
-            </label>
+              <CalendarRange className="size-3" aria-hidden />
+              종일
+            </button>
+            {!todo.is_all_day && (
+              <label
+                className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5"
+                title={perDateTime ? `${formatLong(timeDate)}의 시간만 바뀝니다 (기간 업무는 날짜마다 시간을 따로 정할 수 있음)` : undefined}
+              >
+                <Clock className="size-3" />
+                {perDateTime && <span className="whitespace-nowrap tabular-nums text-ink-2">{shortMonthDay(timeDate)}</span>}
+                <TimeField
+                  value={shortTime(timed.start_time)}
+                  live={todo.repeat === "none"}
+                  onCommit={(v) => commitTime("start_time", v)}
+                  aria-label="시작 시간"
+                />
+                –
+                <TimeField
+                  value={shortTime(timed.end_time)}
+                  live={todo.repeat === "none"}
+                  onCommit={(v) => commitTime("end_time", v)}
+                  aria-label="종료 시간"
+                />
+              </label>
+            )}
             <label className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5">
               <RepeatIcon className="size-3" />
               <select

@@ -655,8 +655,11 @@ export function TodoList({
         const done = isDoneOn(t, doneDate);
         const carried = isCarryOver(t, date);
         const selected = t.id === selectedTodoId;
-        const untimed = !t.start_time;
-        const hint = untimed
+        // 종일 일정은 시간이 없어도 '시간 미지정'(주황 표시)으로 보지 않음
+        const untimed = !t.start_time && !t.is_all_day;
+        const hint = t.is_all_day
+          ? "종일 일정 · 다른 날짜로 끌어다 놓을 수 있어요"
+          : untimed
           ? "시간 미지정 · 타임블록으로 끌어다 놓기"
           : compact
             ? "달력의 다른 날짜로 끌어다 놓을 수 있어요"
@@ -714,6 +717,11 @@ export function TodoList({
                   {t.title}
                 </span>
                 {untimed && <span className="sr-only">시간 미지정</span>}
+                {t.is_all_day && (
+                  <span className="shrink-0 whitespace-nowrap rounded-md bg-apple-blue/10 px-1 text-[10px] font-semibold text-[#0062cc]">
+                    종일
+                  </span>
+                )}
                 {/* 지난 미완료: 원래 예정일 뱃지 */}
                 {carried && <CarryOverBadge date={t.date} />}
                 <RangeBadge todo={t} />

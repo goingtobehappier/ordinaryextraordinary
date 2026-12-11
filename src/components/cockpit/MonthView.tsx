@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Flag, Loader2 } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import {
   WEEKDAY_KO,
+  addDays,
   formatLong,
   isDoneOn,
   isMultiDay,
@@ -19,7 +20,7 @@ import {
   todayISO,
 } from "@/lib/date";
 import { startTodoDrag } from "@/lib/dnd";
-import { DEADLINE_SLOT } from "@/lib/types";
+import { DEADLINE_SLOT, SPAN_BAR_CATEGORY, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { cn } from "@/lib/cn";
 import { getKoreanHoliday } from "@/lib/holidays";
@@ -33,10 +34,80 @@ import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterCh
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
 
 const MAX_ITEMS = 3;
+/** 한 주 행에 쌓는 연결 바 최대 줄 수 (넘치는 바는 그 날짜의 '+N건 더보기'에 합산) */
+const MAX_LANES = 3;
+
+/** 연결 바로 그리는 일정: 1차 태그 '개인'인 종일 일정만 (시간 지정·다른 태그는 기존 목록 표시) */
+const isSpanTodo = (t: Todo) => t.is_all_day && t.category === SPAN_BAR_CATEGORY;
+
+/** 한 주 행 안의 연결 바 조각 */
+type SpanSegment = {
+  todo: Todo;
+  /** 주 행 안의 시작·끝 칸 (0~6, 포함) */
+  start: number;
+  end: number;
+  lane: number;
+  /** 앞 주 행에서 이어져 들어옴 / 다음 주 행으로 이어짐 (해당 끝은 둥글지 않게) */
+  fromPrev: boolean;
+  toNext: boolean;
+  /** 조각 안의 모든 날짜가 완료 */
+  done: boolean;
+};
+
+/**
+ * 한 주 행(7칸)의 연결 바 조각과 줄(lane) 배치.
+ * 같은 일정이 연속으로 보이는 날짜를 하나의 조각으로 묶고, 주 행 경계에서는 나눠서 다음 행 첫 칸부터 이어 그림.
+ * 줄 배치: 먼저 시작 → 긴 조각 → 먼저 만든 일정 순으로 빈 줄에 채움 (겹치는 조각은 다른 줄)
+ */
+function layoutWeekSpans(week: string[], spanTodos: Todo[], visibleOn: (t: Todo, iso: string) => boolean) {
+  const raw: Omit<SpanSegment, "lane">[] = [];
+  for (const todo of spanTodos) {
+    let start = -1;
+    for (let c = 0; c <= week.length; c++) {
+      const on = c < week.length && visibleOn(todo, week[c]);
+      if (on && start < 0) start = c;
+      if (!on && start >= 0) {
+        const end = c - 1;
+        raw.push({
+          todo,
+          start,
+          end,
+          fromPrev: start === 0 && visibleOn(todo, addDays(week[0], -1)),
+          toNext: end === week.length - 1 && visibleOn(todo, addDays(week[week.length - 1], 1)),
+          done: week.slice(start, end + 1).every((iso) => isDoneOn(todo, iso)),
+        });
+        start = -1;
+      }
+    }
+  }
+  raw.sort(
+    (a, b) => a.start - b.start || b.end - b.start - (a.end - a.start) || a.todo.created_at.localeCompare(b.todo.created_at),
+  );
+  const laneEnds: number[] = [];
+  const segments: SpanSegment[] = raw.map((seg) => {
+    let lane = laneEnds.findIndex((end) => end < seg.start);
+    if (lane < 0) lane = laneEnds.length;
+    laneEnds[lane] = seg.end;
+    return { ...seg, lane };
+  });
+  return { segments, laneCount: Math.min(laneEnds.length, MAX_LANES) };
+}
+
+/** 여러 칸에 걸친 바에서 포인터 아래의 날짜 (칸 사이 간격은 무시하고 너비를 칸 수로 나눔) */
+function dateAtPointer(e: React.MouseEvent<HTMLElement>, week: string[], seg: SpanSegment): string {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const span = seg.end - seg.start + 1;
+  const offset = rect.width > 0 ? Math.floor(((e.clientX - rect.left) / rect.width) * span) : 0;
+  return week[seg.start + Math.min(span - 1, Math.max(0, offset))];
+}
 
 /**
  * 월간 보기: 클릭 = 날짜 선택(우측 과업 리스트·노트 연동, 선택 유지), 더블클릭 = 일간 보기로 열기
  * onPickDate가 있으면(모바일 월간 탭) 클릭·Enter 모두 날짜를 고른 뒤 onPickDate 호출 (일간 보기 전환 없음)
+ *
+ * 레이아웃: 주 행마다 [날짜 머리 | 연결 바 줄 × N | 칸 본문] 그리드.
+ * 날짜 칸 배경(클릭·드롭 대상)은 모든 줄에 걸쳐 깔리고, 머리·본문은 그 위에 겹쳐 그림(빈 곳 클릭은 배경으로 통과).
+ * 연결 바는 같은 행의 칸을 가로질러 grid-column span으로 배치 → 칸 사이 간격까지 끊김 없이 이어짐
  */
 export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string) => void; className?: string } = {}) {
   const styleOf = useCategoryStyle();
@@ -50,6 +121,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
   const filtering = filter.length > 0;
   const selectedDate = useCockpit((s) => s.selectedDate);
   const setSelectedDate = useCockpit((s) => s.setSelectedDate);
+  const goToday = useCockpit((s) => s.goToday);
   const selectTodo = useCockpit((s) => s.selectTodo);
   const selectedTodoId = useCockpit((s) => s.selectedTodoId);
   const setView = useCockpit((s) => s.setView);
@@ -65,12 +137,58 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
   const cur = parseISODate(selectedDate);
   const month = cur.getMonth();
   const days = monthGrid(selectedDate);
+  const weeks = Array.from({ length: days.length / 7 }, (_, w) => days.slice(w * 7, w * 7 + 7));
   const today = todayISO();
 
   const shiftMonth = (n: number) => {
     const d = new Date(cur.getFullYear(), cur.getMonth() + n, 1);
     setSelectedDate(toISODate(d));
   };
+
+  const matchesFilter = (t: Todo) => !filtering || filter.includes(t.category);
+  // 연결 바 대상: 필터·완료 숨김을 칸 목록과 같은 기준으로 적용 (완료 숨김이면 완료한 날짜에서 바가 끊김)
+  const spanTodos = todos.filter((t) => isSpanTodo(t) && matchesFilter(t));
+  const spanVisibleOn = (t: Todo, iso: string) => occursOn(t, iso) && !(hideCompleted && isDoneOn(t, iso));
+
+  /** 날짜 선택 (모바일 월간 탭은 onPickDate로 일정 화면 열기) */
+  const pickDate = (iso: string) => {
+    if (iso !== selectedDate) setSelectedDate(iso);
+    onPickDate?.(iso);
+  };
+  const openDay = (iso: string) => {
+    if (onPickDate) return;
+    setSelectedDate(iso);
+    setView("day");
+  };
+  /** 일정 선택. 같은 날짜에서 이미 선택된 일정을 다시 누르면 선택 해제(상세 닫힘) */
+  const pickTodo = (t: Todo, iso: string) => {
+    if (onPickDate) {
+      pickDate(iso);
+      return;
+    }
+    if (iso === selectedDate && selectedTodoId === t.id) {
+      selectTodo(null);
+      return;
+    }
+    setSelectedDate(iso);
+    selectTodo(t.id);
+  };
+
+  /** 날짜 칸의 클릭·드롭 처리. 배경 + 그 위에 겹친 머리·본문(안의 일정 항목에서 올라온 이벤트)에 함께 붙임 */
+  const cellEvents = (iso: string) => ({
+    onClick: () => pickDate(iso),
+    onDoubleClick: () => openDay(iso),
+    onDragOver: (e: React.DragEvent) => {
+      if (!isDateDrop(e)) return;
+      e.preventDefault();
+      setDragOver(iso);
+    },
+    onDragLeave: () => setDragOver((d) => (d === iso ? null : d)),
+    onDrop: (e: React.DragEvent) => {
+      setDragOver(null);
+      dropToDate(e, iso);
+    },
+  });
 
   return (
     <GlassPanel className={cn("flex h-[560px] min-h-0 min-w-0 flex-col overflow-hidden sm:h-[640px] lg:h-auto lg:flex-1", className)}>
@@ -86,7 +204,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
             <ChevronRight className="size-4" />
           </GlassButton>
         </div>
-        <GlassButton className="shrink-0 whitespace-nowrap text-xs" onClick={() => setSelectedDate(today)}>
+        <GlassButton className="shrink-0 whitespace-nowrap text-xs" onClick={goToday}>
           오늘
         </GlassButton>
         {/* 1차 태그 필터 (토글 · 다중 선택). 좁은 화면에서는 가로 스크롤 */}
@@ -106,160 +224,253 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
         ))}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 gap-1 p-1.5 sm:gap-1.5 sm:p-3">
-        {days.map((iso, i) => {
-          // 기간 업무도 날짜마다 일반 일정처럼 한 줄로: 그 날짜의 시간(날짜별 시간 우선)으로 시간순 정렬
-          const dayItems = todos
-            .filter((t) => occursOn(t, iso) && (!filtering || filter.includes(t.category)))
-            .map((t) => timedOn(t, iso));
-          // 완료 숨김(기본): 좁은 칸에는 남은 일만. 마감 표시는 원래도 미완료 기준
-          const shownItems = hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems;
-          const items = shownItems.sort(
-            (a, b) =>
-              (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||
-              a.created_at.localeCompare(b.created_at),
-          );
-          const allDay = allDayOn(iso);
-          const inMonth = parseISODate(iso).getMonth() === month;
-          const selected = iso === selectedDate;
-          const holiday = getKoreanHoliday(iso);
-          const due = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
-          // 외부 일정은 할 일 다음 남는 칸에 표시, 넘치는 건수는 '더보기'에 합산
-          // 태그 필터 중에는 태그가 없는 외부 캘린더 일정은 숨김
-          // 종일 외부 일정은 날짜 옆 종일 칩으로 표시하므로 제외
-          const external = filtering ? [] : externalOn(iso).filter((e) => !e.allDay);
-          const externalShown = external.slice(0, Math.max(0, MAX_ITEMS - items.length));
-          const hidden = items.length + external.length - Math.min(items.length, MAX_ITEMS) - externalShown.length;
+      <div className="grid min-h-0 flex-1 grid-rows-6 gap-1 p-1.5 sm:gap-1.5 sm:p-3">
+        {weeks.map((week) => {
+          const { segments, laneCount } = layoutWeekSpans(week, spanTodos, spanVisibleOn);
+          const shownSegments = segments.filter((s) => s.lane < MAX_LANES);
+          // 줄이 넘쳐 그리지 못한 바는 해당 날짜의 '+N건'에 합산
+          const overflowOn = (col: number) => segments.filter((s) => s.lane >= MAX_LANES && s.start <= col && s.end >= col).length;
+          // 바 줄만큼 칸 목록 줄 수를 줄여 칸 높이를 넘지 않게 (최소 1줄)
+          const itemCap = Math.max(1, MAX_ITEMS - laneCount);
+          // 머리(auto) · 바 줄(모바일 6px / sm 이상 18px) · 본문(남은 높이)
+          const rows = laneCount
+            ? `auto repeat(${laneCount}, var(--lane)) minmax(0, 1fr)`
+            : "auto minmax(0, 1fr)";
+          const bodyRow = laneCount + 2;
           return (
             <div
-              key={iso}
-              role="button"
-              tabIndex={0}
-              // 이미 선택된 날짜를 다시 클릭해도 선택(및 열린 과업 상세)이 유지되도록
-              onClick={() => {
-                if (iso !== selectedDate) setSelectedDate(iso);
-                onPickDate?.(iso);
-              }}
-              aria-pressed={selected}
-              aria-label={onPickDate ? `${formatLong(iso)}${holiday ? ` ${holiday}` : ""}, 할 일 ${items.length}건 — 눌러서 일정 보기` : undefined}
-              onDoubleClick={() => {
-                if (onPickDate) return;
-                setSelectedDate(iso);
-                setView("day");
-              }}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" && !(onPickDate && e.key === " ")) return;
-                e.preventDefault();
-                setSelectedDate(iso);
-                if (onPickDate) onPickDate(iso);
-                else setView("day");
-              }}
-              onDragOver={(e) => {
-                if (!isDateDrop(e)) return;
-                e.preventDefault();
-                setDragOver(iso);
-              }}
-              onDragLeave={() => setDragOver((d) => (d === iso ? null : d))}
-              onDrop={(e) => {
-                setDragOver(null);
-                dropToDate(e, iso);
-              }}
-              className={cn(
-                "flex min-h-0 min-w-0 cursor-pointer flex-col overflow-hidden rounded-md border p-1 outline-none transition-[background-color,border-color,box-shadow] sm:p-1.5",
-                "focus-visible:ring-2 focus-visible:ring-apple-blue/40",
-                selected ? "border-apple-blue/50 bg-apple-blue/[0.07]" : "border-white/50 bg-white/40 hover:bg-white/70",
-                !inMonth && "opacity-45",
-                dragOver === iso && "ring-2 ring-apple-mint",
-              )}
+              key={week[0]}
+              className="grid min-h-0 grid-cols-7 gap-x-1 [--lane:6px] sm:gap-x-1.5 sm:[--lane:18px]"
+              style={{ gridTemplateRows: rows }}
             >
-              <div className="mb-1 flex min-w-0 flex-wrap items-center gap-1 px-0.5 max-sm:justify-center">
-                <span
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center rounded-md text-[13px] font-semibold tabular-nums",
-                    iso === today ? "bg-apple-blue text-white" : i % 7 >= 5 || holiday ? "text-[#ff3b30]/80" : "text-ink",
-                  )}
-                >
-                  {parseISODate(iso).getDate()}
-                </span>
-                {/* 공휴일 명칭: 모바일은 칸이 좁아 숫자 색으로만 표시 */}
-                {holiday && <HolidayBadge name={holiday} className="hidden sm:inline" />}
-                {due > 0 && (
-                  <span className="flex shrink-0 items-center gap-0.5 rounded-md bg-[#ff3b30] px-1 text-[10px] font-bold text-white">
-                    <Flag className="size-2.5" />
-                    {due}
-                  </span>
-                )}
-                {items.length + external.length > 0 && (
-                  <span className="ml-auto hidden text-[10px] tabular-nums text-ink-2 sm:inline">{items.length + external.length}</span>
-                )}
-              </div>
-              {/* 종일 일정(직접 등록 + 외부 캘린더): 날짜 바로 아래 칩 / 모바일은 색 막대 */}
-              {allDay.length > 0 && (
-                <>
-                  <AllDaySummary items={allDay} className="mb-0.5 hidden px-0.5 sm:flex" />
-                  <span
-                    aria-label={`종일 일정 ${allDay.length}건`}
-                    className="mx-auto mb-0.5 block h-1 w-4/5 rounded-full sm:hidden"
-                    style={{ background: allDay[0].color }}
-                  />
-                </>
-              )}
-              {/* 모바일: 칸이 좁아 제목 대신 색상 점으로 개수 표시 (외부 일정은 네모 점) */}
-              {items.length + external.length > 0 && (
-                <div
-                  className="flex flex-wrap items-center justify-center gap-0.5 sm:hidden"
-                  aria-label={`할 일 ${items.length}건${external.length ? `, 외부 일정 ${external.length}건` : ""}`}
-                >
-                  {items.slice(0, MAX_ITEMS).map((t) => (
-                    <span key={t.id} className={cn("size-1.5 rounded-full", styleOf(t.category).dot, isDoneOn(t, iso) && "opacity-40")} />
-                  ))}
-                  {externalShown.map((e) => (
-                    <span key={e.id} className="size-1.5 rounded-[2px]" style={{ background: sourceColors.get(e.sourceId) ?? "#8e44ad" }} />
-                  ))}
-                  {hidden > 0 && <span className="text-[9px] leading-none text-ink-2">+{hidden}</span>}
-                </div>
-              )}
-              <ul className="hidden min-h-0 min-w-0 space-y-0.5 sm:block">
-                {items.slice(0, MAX_ITEMS).map((t) => (
-                  <li
-                    key={t.id}
-                    draggable
-                    onDragStart={(e) => startTodoDrag(e, t, iso)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      // 선택된 일정을 다시 클릭하면 선택 해제(상세 닫힘)
-                      if (iso === selectedDate && selectedTodoId === t.id) {
-                        selectTodo(null);
-                        return;
-                      }
+              {week.map((iso, col) => {
+                // 기간 업무도 날짜마다 일반 일정처럼 한 줄로: 그 날짜의 시간(날짜별 시간 우선)으로 시간순 정렬
+                const dayItems = todos.filter((t) => occursOn(t, iso) && matchesFilter(t)).map((t) => timedOn(t, iso));
+                // 완료 숨김(기본): 좁은 칸에는 남은 일만. 마감 표시는 원래도 미완료 기준
+                const shownAll = hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems;
+                // '개인' 종일 일정은 연결 바로 그리므로 칸 목록에서 제외 (중복 표시 방지)
+                const items = shownAll
+                  .filter((t) => !isSpanTodo(t))
+                  .sort(
+                    (a, b) =>
+                      // 종일 일정이 먼저, 그다음 시간순
+                      (a.is_all_day ? -1 : (timeToMinutes(a.start_time) ?? 9999)) -
+                        (b.is_all_day ? -1 : (timeToMinutes(b.start_time) ?? 9999)) ||
+                      a.created_at.localeCompare(b.created_at),
+                  );
+                const allDay = allDayOn(iso);
+                const inMonth = parseISODate(iso).getMonth() === month;
+                const selected = iso === selectedDate;
+                const holiday = getKoreanHoliday(iso);
+                const due = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
+                // 외부 일정은 할 일 다음 남는 칸에 표시, 넘치는 건수는 '더보기'에 합산
+                // 태그 필터 중에는 태그가 없는 외부 캘린더 일정은 숨김
+                // 종일 외부 일정은 날짜 옆 종일 칩으로 표시하므로 제외
+                const external = filtering ? [] : externalOn(iso).filter((e) => !e.allDay);
+                const externalShown = external.slice(0, Math.max(0, itemCap - items.length));
+                const hidden =
+                  items.length + external.length - Math.min(items.length, itemCap) - externalShown.length + overflowOn(col);
+                const total = shownAll.length + external.length;
+                const events = cellEvents(iso);
+                return [
+                  // 칸 배경: 클릭·더블클릭·키보드·드롭 대상 (머리~본문 전체 높이)
+                  <div
+                    key={`${iso}-bg`}
+                    role="button"
+                    tabIndex={0}
+                    {...events}
+                    aria-pressed={selected}
+                    aria-label={`${formatLong(iso)}${holiday ? ` ${holiday}` : ""}, 일정 ${total}건${onPickDate ? " — 눌러서 일정 보기" : ""}`}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" && !(onPickDate && e.key === " ")) return;
+                      e.preventDefault();
                       setSelectedDate(iso);
-                      selectTodo(t.id);
+                      if (onPickDate) onPickDate(iso);
+                      else setView("day");
                     }}
-                    title={`${t.title}${
-                      isMultiDay(t)
-                        ? ` · 기간 ${rangeLabel(t)} · 끌어서 기간 이동`
-                        : t.repeat === "none"
-                          ? " · 오른쪽 끝을 다른 날짜로 끌면 기간 설정"
-                          : ""
-                    }`}
+                    style={{ gridColumn: col + 1, gridRow: "1 / -1" }}
                     className={cn(
-                      "group/item relative flex min-w-0 items-center gap-1 truncate rounded-md px-1 py-px text-[11px] hover:bg-white/80",
-                      selectedTodoId === t.id && iso === selectedDate && "bg-white/80 ring-1 ring-apple-blue/40",
+                      "relative z-0 min-h-0 min-w-0 cursor-pointer rounded-md border outline-none transition-[background-color,border-color,box-shadow]",
+                      "focus-visible:ring-2 focus-visible:ring-apple-blue/40",
+                      selected ? "border-apple-blue/50 bg-apple-blue/[0.07]" : "border-white/50 bg-white/40 hover:bg-white/70",
+                      !inMonth && "opacity-45",
+                      dragOver === iso && "ring-2 ring-apple-mint",
+                    )}
+                  />,
+                  // 날짜 머리
+                  <div
+                    key={`${iso}-head`}
+                    {...events}
+                    style={{ gridColumn: col + 1, gridRow: 1 }}
+                    className={cn(
+                      "pointer-events-none relative z-[1] flex min-w-0 flex-wrap items-center gap-1 px-1.5 pb-1 pt-1 max-sm:justify-center sm:px-2 sm:pt-1.5",
+                      !inMonth && "opacity-45",
                     )}
                   >
-                    <span className={cn("size-1.5 shrink-0 rounded-full", styleOf(t.category).dot)} />
-                    {t.start_time && <span className="shrink-0 font-semibold tabular-nums">{shortTime(t.start_time)}</span>}
-                    <span className={cn("truncate", isDoneOn(t, iso) && "text-ink-2 line-through")}>{t.title}</span>
-                    <EndHandle todo={t} className={styleOf(t.category).text} />
-                  </li>
-                ))}
-                {externalShown.map((e) => (
-                  <li key={e.id} className="px-1 py-px">
-                    <ExternalEventRow event={e} color={sourceColors.get(e.sourceId)} />
-                  </li>
-                ))}
-                {hidden > 0 && <li className="truncate px-1 text-[10px] text-ink-2">+{hidden}건 더보기</li>}
-              </ul>
+                    <span
+                      className={cn(
+                        "flex size-6 shrink-0 items-center justify-center rounded-md text-[13px] font-semibold tabular-nums",
+                        iso === today ? "bg-apple-blue text-white" : col >= 5 || holiday ? "text-[#ff3b30]/80" : "text-ink",
+                      )}
+                    >
+                      {parseISODate(iso).getDate()}
+                    </span>
+                    {/* 공휴일 명칭: 모바일은 칸이 좁아 숫자 색으로만 표시 */}
+                    {holiday && <HolidayBadge name={holiday} className="hidden sm:inline" />}
+                    {due > 0 && (
+                      <span className="flex shrink-0 items-center gap-0.5 rounded-md bg-[#ff3b30] px-1 text-[10px] font-bold text-white">
+                        <Flag className="size-2.5" />
+                        {due}
+                      </span>
+                    )}
+                    {total > 0 && <span className="ml-auto hidden text-[10px] tabular-nums text-ink-2 sm:inline">{total}</span>}
+                  </div>,
+                  // 칸 본문 (일정 항목만 포인터를 받고, 빈 곳은 배경으로 통과)
+                  <div
+                    key={`${iso}-body`}
+                    {...events}
+                    style={{ gridColumn: col + 1, gridRow: bodyRow }}
+                    className={cn(
+                      "pointer-events-none relative z-[1] flex min-h-0 min-w-0 flex-col overflow-hidden px-1 pb-1 sm:px-1.5 sm:pb-1.5",
+                      laneCount > 0 && "pt-0.5",
+                      !inMonth && "opacity-45",
+                    )}
+                  >
+                    {/* 종일 일정(직접 등록 + 외부 캘린더): 칩 / 모바일은 색 막대 */}
+                    {allDay.length > 0 && (
+                      <>
+                        <AllDaySummary items={allDay} className="mb-0.5 hidden px-0.5 sm:flex" />
+                        <span
+                          aria-label={`종일 일정 ${allDay.length}건`}
+                          className="mx-auto mb-0.5 block h-1 w-4/5 shrink-0 rounded-full sm:hidden"
+                          style={{ background: allDay[0].color }}
+                        />
+                      </>
+                    )}
+                    {/* 모바일: 칸이 좁아 제목 대신 색상 점으로 개수 표시 (외부 일정은 네모 점) */}
+                    {(items.length + external.length > 0 || hidden > 0) && (
+                      <div
+                        className="flex flex-wrap items-center justify-center gap-0.5 sm:hidden"
+                        aria-label={`할 일 ${items.length}건${external.length ? `, 외부 일정 ${external.length}건` : ""}`}
+                      >
+                        {items.slice(0, itemCap).map((t) => (
+                          <span key={t.id} className={cn("size-1.5 rounded-full", styleOf(t.category).dot, isDoneOn(t, iso) && "opacity-40")} />
+                        ))}
+                        {externalShown.map((e) => (
+                          <span key={e.id} className="size-1.5 rounded-[2px]" style={{ background: sourceColors.get(e.sourceId) ?? "#8e44ad" }} />
+                        ))}
+                        {hidden > 0 && <span className="text-[9px] leading-none text-ink-2">+{hidden}</span>}
+                      </div>
+                    )}
+                    <ul className="hidden min-h-0 min-w-0 space-y-0.5 sm:block">
+                      {items.slice(0, itemCap).map((t) => (
+                        <li
+                          key={t.id}
+                          draggable
+                          onDragStart={(e) => startTodoDrag(e, t, iso)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            pickTodo(t, iso);
+                          }}
+                          title={`${t.title}${t.is_all_day ? " · 종일" : ""}${
+                            isMultiDay(t)
+                              ? ` · 기간 ${rangeLabel(t)} · 끌어서 기간 이동`
+                              : t.repeat === "none"
+                                ? " · 오른쪽 끝을 다른 날짜로 끌면 기간 설정"
+                                : ""
+                          }`}
+                          className={cn(
+                            "group/item pointer-events-auto relative flex min-w-0 cursor-pointer items-center gap-1 truncate rounded-md px-1 py-px text-[11px] hover:bg-white/80",
+                            selectedTodoId === t.id && iso === selectedDate && "bg-white/80 ring-1 ring-apple-blue/40",
+                          )}
+                        >
+                          <span className={cn("size-1.5 shrink-0 rounded-full", styleOf(t.category).dot)} />
+                          {t.is_all_day ? (
+                            <span className="shrink-0 text-[10px] font-semibold text-ink-2">종일</span>
+                          ) : (
+                            t.start_time && <span className="shrink-0 font-semibold tabular-nums">{shortTime(t.start_time)}</span>
+                          )}
+                          <span className={cn("truncate", isDoneOn(t, iso) && "text-ink-2 line-through")}>{t.title}</span>
+                          <EndHandle todo={t} className={styleOf(t.category).text} />
+                        </li>
+                      ))}
+                      {externalShown.map((e) => (
+                        <li key={e.id} className="px-1 py-px">
+                          <ExternalEventRow event={e} color={sourceColors.get(e.sourceId)} />
+                        </li>
+                      ))}
+                      {hidden > 0 && <li className="truncate px-1 text-[10px] text-ink-2">+{hidden}건 더보기</li>}
+                    </ul>
+                  </div>,
+                ];
+              })}
+
+              {/* '개인' 종일 일정 연결 바: 칸을 가로질러 한 줄로, 주 행이 바뀌면 다음 행 첫 칸에서 이어짐 */}
+              {shownSegments.map((seg) => {
+                const t = seg.todo;
+                const style = styleOf(t.category);
+                const isSelected = selectedTodoId === t.id;
+                const span = seg.end - seg.start + 1;
+                const label = `${t.title} · 종일${isMultiDay(t) ? ` · ${rangeLabel(t)}` : ""}${seg.fromPrev ? " · 지난주에서 이어짐" : ""}${seg.toNext ? " · 다음 주로 이어짐" : ""}`;
+                return (
+                  <div
+                    key={`${t.id}-${seg.start}`}
+                    role="button"
+                    tabIndex={0}
+                    draggable
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={isSelected}
+                    style={{ gridColumn: `${seg.start + 1} / span ${span}`, gridRow: seg.lane + 2 }}
+                    onDragStart={(e) => startTodoDrag(e, t, dateAtPointer(e, week, seg))}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pickTodo(t, dateAtPointer(e, week, seg));
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      openDay(dateAtPointer(e, week, seg));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" && e.key !== " ") return;
+                      e.preventDefault();
+                      pickTodo(t, week[seg.start]);
+                    }}
+                    // 바 위로 끌어 놓아도 포인터 아래 날짜 칸으로 이동
+                    onDragOver={(e) => {
+                      if (!isDateDrop(e)) return;
+                      e.preventDefault();
+                      setDragOver(dateAtPointer(e, week, seg));
+                    }}
+                    onDragLeave={() => setDragOver(null)}
+                    onDrop={(e) => {
+                      const iso = dateAtPointer(e, week, seg);
+                      setDragOver(null);
+                      dropToDate(e, iso);
+                    }}
+                    className={cn(
+                      "group/item relative z-10 flex h-[calc(var(--lane)-2px)] min-w-0 cursor-pointer items-center self-center overflow-hidden border outline-none",
+                      "transition-[box-shadow,filter] hover:brightness-[0.97] focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+                      style.block,
+                      // 이어지는 끝은 칸 경계까지 붙이고 각지게, 실제 시작·끝만 안쪽으로 둥글게
+                      seg.fromPrev ? "-ml-px rounded-l-none border-l-0" : "ml-1 rounded-l-md border-l-[3px]",
+                      seg.toNext ? "-mr-px rounded-r-none border-r-0" : "mr-1 rounded-r-md",
+                      isSelected && "ring-2 ring-apple-blue/50",
+                      seg.done && "opacity-60",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "hidden min-w-0 truncate px-1.5 text-[11px] font-semibold leading-none sm:block",
+                        seg.done && "line-through",
+                      )}
+                    >
+                      {t.title}
+                    </span>
+                    {!seg.toNext && <EndHandle todo={t} className={style.text} />}
+                  </div>
+                );
+              })}
             </div>
           );
         })}

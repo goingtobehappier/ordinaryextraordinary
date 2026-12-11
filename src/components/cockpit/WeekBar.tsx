@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Flag } from "lucide-react";
-import { useCockpit } from "@/store/cockpit";
-import { WEEKDAY_KO, addDays, daysBetween, isDoneOn, isMultiDay, occursOn, parseISODate, shortTime, timeToMinutes, todayISO, weekDates, timedOn } from "@/lib/date";
+import { WEEK_WINDOW_DAYS, useCockpit } from "@/store/cockpit";
+import { WEEKDAY_KO, addDays, daysBetween, isDoneOn, isMultiDay, occursOn, parseISODate, shortTime, timeToMinutes, todayISO, timedOn, weekdayIndex } from "@/lib/date";
 import { isTodoDrag, isTodoEndDrag, readTodoDrag, readTodoDragDate, readTodoEndDrag } from "@/lib/dnd";
 import { DEADLINE_SLOT, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
@@ -62,6 +62,9 @@ export function WeekBar() {
   const deadlineLabel = useCategoryLabels()[DEADLINE_SLOT];
   const selectedDate = useCockpit((s) => s.selectedDate);
   const setSelectedDate = useCockpit((s) => s.setSelectedDate);
+  const weekStart = useCockpit((s) => s.weekStart);
+  const shiftWeek = useCockpit((s) => s.shiftWeek);
+  const goToday = useCockpit((s) => s.goToday);
   const todos = useCockpit((s) => s.todos);
   const dropToDate = useDropToDate();
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -76,9 +79,18 @@ export function WeekBar() {
   const filtering = filter.length > 0;
   const hideCompleted = useCockpit((s) => s.hideCompleted);
 
-  const days = weekDates(selectedDate);
+  // 기준일(기본 오늘)부터 연속 7일 — 월~일 고정 주간이 아님
+  const days = Array.from({ length: WEEK_WINDOW_DAYS }, (_, i) => addDays(weekStart, i));
   const today = todayISO();
   const first = parseISODate(days[0]);
+  const last = parseISODate(days[days.length - 1]);
+  // 7일이 달(해)을 넘으면 "2026년 12월 – 2027년 1월"처럼 끝 달까지 표기
+  const rangeTitle =
+    first.getMonth() === last.getMonth() && first.getFullYear() === last.getFullYear()
+      ? `${first.getFullYear()}년 ${first.getMonth() + 1}월`
+      : first.getFullYear() === last.getFullYear()
+        ? `${first.getFullYear()}년 ${first.getMonth() + 1}월 – ${last.getMonth() + 1}월`
+        : `${first.getFullYear()}년 ${first.getMonth() + 1}월 – ${last.getFullYear()}년 ${last.getMonth() + 1}월`;
 
   // 기간 업무도 날짜마다 일반 일정처럼 한 줄로: 그 날짜의 시간(날짜별 시간 우선)으로 시간순 정렬
   const perDay = days.map((iso) => ({ iso, items: todos
@@ -90,18 +102,17 @@ export function WeekBar() {
     <GlassPanel className="relative z-20 flex min-w-0 shrink-0 flex-col gap-3 px-2.5 pb-3 pt-3 sm:px-4 sm:pb-4">
       {/* 월 · 주 이동 · 오늘 · 1차 태그 필터 (좁은 화면에서는 줄바꿈) */}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 pl-1 text-xs">
-        <span className="shrink-0 whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em]">
-          {first.getFullYear()}년 {first.getMonth() + 1}월
-        </span>
+        <span className="shrink-0 whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em]">{rangeTitle}</span>
+        {/* 7일 단위 이동 (하루 이동은 단축키 Alt+←/→ — 스트립 밖으로 나가면 그 날짜부터 7일) */}
         <div className="flex shrink-0 items-center">
-          <GlassButton className="px-1.5 py-1" onClick={() => setSelectedDate(addDays(selectedDate, -7))} aria-label="이전 주">
+          <GlassButton className="px-1.5 py-1" onClick={() => shiftWeek(-1)} aria-label="이전 7일" title="이전 7일">
             <ChevronLeft className="size-4" />
           </GlassButton>
-          <GlassButton className="px-1.5 py-1" onClick={() => setSelectedDate(addDays(selectedDate, 7))} aria-label="다음 주">
+          <GlassButton className="px-1.5 py-1" onClick={() => shiftWeek(1)} aria-label="다음 7일" title="다음 7일">
             <ChevronRight className="size-4" />
           </GlassButton>
         </div>
-        <GlassButton className="shrink-0 whitespace-nowrap py-1 text-xs" onClick={() => setSelectedDate(today)}>
+        <GlassButton className="shrink-0 whitespace-nowrap py-1 text-xs" onClick={goToday} title="오늘부터 7일 보기">
           오늘
         </GlassButton>
 
@@ -113,7 +124,7 @@ export function WeekBar() {
       </div>
 
       <div className="grid grid-cols-7 gap-1 sm:gap-1.5 md:gap-2.5">
-        {perDay.map(({ iso, items }, i) => {
+        {perDay.map(({ iso, items }) => {
           const done = items.filter((t) => isDoneOn(t, iso)).length;
           const dueCount = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
           // 칸에 보이는 일정: 완료 숨김이 켜져 있으면 남은 일만 (진행률은 전체 기준)
@@ -130,7 +141,9 @@ export function WeekBar() {
           const selected = iso === selectedDate;
           const isToday = iso === today;
           const holiday = getKoreanHoliday(iso);
-          const weekend = i >= 5 || holiday !== null;
+          // 칸 순서가 아니라 실제 요일로 주말 판단 (기준일이 어느 요일이든)
+          const dow = weekdayIndex(iso);
+          const weekend = dow >= 5 || holiday !== null;
           return (
             <button
               key={iso}
@@ -163,7 +176,7 @@ export function WeekBar() {
                     selected ? "text-white/80" : weekend ? "text-[#ff3b30]/80" : "text-ink-2",
                   )}
                 >
-                  {WEEKDAY_KO[i]}
+                  {WEEKDAY_KO[dow]}
                 </span>
                 <span
                   className={cn(

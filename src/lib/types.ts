@@ -58,6 +58,8 @@ export type Todo = {
    * 키가 없는 날짜는 start_time·end_time(기본 시간)을 따름. start_time null = 그날은 시간 미지정
    */
   date_time_overrides: TimeOverrides;
+  /** 종일 일정 (022 마이그레이션). true면 start_time·end_time·날짜별 시간이 항상 비어 있음 */
+  is_all_day: boolean;
   created_at: string;
   updated_at: string;
   // 세컨드 브레인 (016_second_brain_columns)
@@ -103,8 +105,12 @@ export function normalizeTodo(row: Record<string, unknown>): Todo {
     completed_dates: Array.isArray(r.completed_dates) ? r.completed_dates : [],
     skipped_dates: Array.isArray(r.skipped_dates) ? r.skipped_dates : [],
     date_time_overrides: normalizeOverrides(r.date_time_overrides),
+    is_all_day: r.is_all_day === true,
   };
 }
+
+/** 월간 달력에서 연결 바(Span Bar)로 그리는 1차 태그 (종일 일정만) */
+export const SPAN_BAR_CATEGORY = "개인";
 
 export type Subtask = { id: string; text: string; done: boolean };
 

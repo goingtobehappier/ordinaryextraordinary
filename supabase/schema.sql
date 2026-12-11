@@ -28,6 +28,8 @@ create table if not exists public.todos (
   -- 기간 업무의 날짜별 시간 { "YYYY-MM-DD": { start_time, end_time } } (020 마이그레이션)
   date_time_overrides jsonb not null default '{}'::jsonb
                   constraint todos_date_time_overrides_object check (jsonb_typeof(date_time_overrides) = 'object'),
+  -- 종일 일정 (022 마이그레이션). true면 시간 없음 — 트리거 todos_all_day_clear_time이 시간을 비움
+  is_all_day      boolean not null default false,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   constraint todos_time_order check (start_time is null or end_time is null or start_time < end_time)

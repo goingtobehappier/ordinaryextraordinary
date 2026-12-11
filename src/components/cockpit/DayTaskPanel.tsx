@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Clock, List, ListChecks, Loader2, Plus } from "lucide-react";
+import { CalendarRange, Clock, List, ListChecks, Loader2, Plus } from "lucide-react";
 import { DEFAULT_TAG, useCockpit } from "@/store/cockpit";
 import { formatLong, isDoneOn, minutesToTime, occursOn, timeToMinutes, todayISO, timedOn } from "@/lib/date";
 import { DEFAULT_CATEGORY } from "@/lib/types";
@@ -18,6 +18,7 @@ import { useCategories } from "@/store/categories";
  * - 항목 클릭 → 상세 패널, 달력의 다른 날짜로 끌어 옮기기 가능
  * - 타임블록: 월간 보기에서도 블록을 끌어 시간 이동·길이 조절, 목록·달력에서 끌어다 놓아 시간 지정
  * - 간단 추가: 제목만 입력 후 Enter (빈 시간 칸을 누르면 그 시간으로 추가)
+ * - 종일 토글을 켜고 추가하면 시간 없이 종일 일정으로 저장 (상세 패널에서 켜고 끌 수 있음)
  */
 export function DayTaskPanel({ className }: { className?: string }) {
   const selectedDate = useCockpit((s) => s.selectedDate);
@@ -29,6 +30,8 @@ export function DayTaskPanel({ className }: { className?: string }) {
   const [mode, setMode] = useState<"list" | "time">("list");
   /** 타임블록 빈 칸에서 고른 시작 시각 (다음 추가에 1시간으로 적용) */
   const [slot, setSlot] = useState<string | null>(null);
+  /** 다음 추가를 종일 일정으로 (켜 두면 계속 유지) */
+  const [allDay, setAllDay] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const dayTodos = useMemo(
@@ -62,8 +65,9 @@ export function DayTaskPanel({ className }: { className?: string }) {
       title: t,
       category: resolved.category,
       date: selectedDate,
-      start_time: slot,
-      end_time: slot ? minutesToTime(timeToMinutes(slot)! + 60) : null,
+      start_time: allDay ? null : slot,
+      end_time: !allDay && slot ? minutesToTime(timeToMinutes(slot)! + 60) : null,
+      is_all_day: allDay,
       tags: resolved.tags,
       repeat: "none",
     });
@@ -122,9 +126,9 @@ export function DayTaskPanel({ className }: { className?: string }) {
           e.preventDefault();
           void submit();
         }}
-        className="border-b border-black/5 px-4 py-2.5"
+        className="flex items-center gap-2 border-b border-black/5 px-4 py-2.5"
       >
-        <div className="relative">
+        <div className="relative min-w-0 flex-1">
           {saving ? (
             <Loader2 className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-apple-blue" />
           ) : (
@@ -137,13 +141,33 @@ export function DayTaskPanel({ className }: { className?: string }) {
             onKeyDown={(e) => {
               if (e.key === "Escape") e.currentTarget.blur();
             }}
-            placeholder={slot ? `${slot}에 할 일 추가 → Enter` : "이 날짜에 할 일 추가 → Enter"}
+            placeholder={
+              allDay ? "종일 일정 추가 → Enter" : slot ? `${slot}에 할 일 추가 → Enter` : "이 날짜에 할 일 추가 → Enter"
+            }
             className="w-full pl-9"
             maxLength={300}
             autoComplete="off"
             aria-label="선택한 날짜에 할 일 추가"
           />
         </div>
+        <button
+          type="button"
+          aria-pressed={allDay}
+          onClick={() => {
+            setAllDay((v) => !v);
+            setSlot(null);
+            inputRef.current?.focus();
+          }}
+          title={allDay ? "종일 끄기 (시간 지정 일정으로 추가)" : "종일 일정으로 추가 (시간 없이 저장)"}
+          className={cn(
+            "flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-medium outline-none transition-colors",
+            "focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+            allDay ? "bg-apple-blue text-white" : "bg-black/5 text-ink hover:bg-black/10",
+          )}
+        >
+          <CalendarRange className="size-3.5" aria-hidden />
+          종일
+        </button>
       </form>
 
       {mode === "list" ? (
@@ -162,6 +186,8 @@ export function DayTaskPanel({ className }: { className?: string }) {
           showCheck
           className="min-h-[240px] flex-1"
           onPickSlot={(start) => {
+            // 시간 칸을 골랐으면 시간 지정 일정
+            setAllDay(false);
             setSlot(start);
             inputRef.current?.focus();
           }}
