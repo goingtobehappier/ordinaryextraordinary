@@ -28,7 +28,8 @@ import { HolidayBadge } from "./HolidayBadge";
 import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
 import { isDateDrop, useDropToDate } from "./WeekBar";
-import { AllDaySummary, useAllDayItemsByDate } from "./AllDayBanner";
+import { allDayChipStyle, allDayItemTooltip, useAllDayItemsByDate, type AllDayItem } from "./AllDayBanner";
+import { coversDate } from "@/store/allDay";
 import { EndHandle } from "./RangeBar";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
@@ -38,14 +39,34 @@ const MAX_ITEMS = 3;
 const MAX_LANES = 3;
 
 /**
- * 연결 바로 그리는 일정: 종일 일정 전부(1차 태그 무관). 기간·연속 일정은 여러 칸을 잇는 한 줄 바,
- * 하루짜리는 한 칸 바. 시간 지정 일정은 기존처럼 칸 목록에 시간과 함께 표시
+ * 월간 연결 바 하나의 원본: 종일로 보이는 모든 일정
+ * - 종일 할 일(is_all_day): 1차 태그 무관. 기간·반복 일정은 할 일 하나 = 바 하나,
+ *   같은 제목·같은 1차 태그의 하루짜리 종일 할 일이 이어진 날짜에 있으면 하나의 바로 이음
+ * - 직접 등록한 종일 일정(연차·휴가 등 all_day_events, 시작일~종료일)
+ * - 외부 캘린더의 종일 일정 (같은 캘린더·같은 제목이 이어진 날짜면 하나의 바)
+ * 시간 지정 일정은 대상이 아님 (칸 목록에 시간과 함께 표시)
  */
-const isSpanTodo = (t: Todo) => t.is_all_day;
+type SpanSource = {
+  key: string;
+  title: string;
+  emoji: string | null;
+  /** 할 일 하나로 된 바: 완료 체크·종료일 손잡이 표시 */
+  todo: Todo | null;
+  /** 그 날짜의 할 일 (할 일 바만). 클릭·끌기는 포인터 아래 날짜의 할 일에 적용 */
+  todoOn: ((iso: string) => Todo | undefined) | null;
+  /** 할 일이 아닌 종일 일정의 색 (할 일은 1차 태그 색) */
+  color: string | null;
+  category: string | null;
+  on: (iso: string) => boolean;
+  doneOn: (iso: string) => boolean;
+  /** 같은 위치·길이일 때 줄 배치 순서 */
+  order: string;
+  tooltip: string;
+};
 
 /** 한 주 행 안의 연결 바 조각 */
 type SpanSegment = {
-  todo: Todo;
+  source: SpanSource;
   /** 주 행 안의 시작·끝 칸 (0~6, 포함) */
   start: number;
   end: number;
@@ -59,33 +80,31 @@ type SpanSegment = {
 
 /**
  * 한 주 행(7칸)의 연결 바 조각과 줄(lane) 배치.
- * 같은 일정이 연속으로 보이는 날짜를 하나의 조각으로 묶고, 주 행 경계에서는 나눠서 다음 행 첫 칸부터 이어 그림.
- * 줄 배치: 먼저 시작 → 긴 조각 → 먼저 만든 일정 순으로 빈 줄에 채움 (겹치는 조각은 다른 줄)
+ * 같은 원본이 연속으로 보이는 날짜를 하나의 조각으로 묶고, 주 행 경계에서는 나눠서 다음 행 첫 칸부터 이어 그림.
+ * 줄 배치: 먼저 시작 → 긴 조각 → 원본 순서대로 빈 줄에 채움 (겹치는 조각은 다른 줄)
  */
-function layoutWeekSpans(week: string[], spanTodos: Todo[], visibleOn: (t: Todo, iso: string) => boolean) {
+function layoutWeekSpans(week: string[], sources: SpanSource[]) {
   const raw: Omit<SpanSegment, "lane">[] = [];
-  for (const todo of spanTodos) {
+  for (const source of sources) {
     let start = -1;
     for (let c = 0; c <= week.length; c++) {
-      const on = c < week.length && visibleOn(todo, week[c]);
+      const on = c < week.length && source.on(week[c]);
       if (on && start < 0) start = c;
       if (!on && start >= 0) {
         const end = c - 1;
         raw.push({
-          todo,
+          source,
           start,
           end,
-          fromPrev: start === 0 && visibleOn(todo, addDays(week[0], -1)),
-          toNext: end === week.length - 1 && visibleOn(todo, addDays(week[week.length - 1], 1)),
-          done: week.slice(start, end + 1).every((iso) => isDoneOn(todo, iso)),
+          fromPrev: start === 0 && source.on(addDays(week[0], -1)),
+          toNext: end === week.length - 1 && source.on(addDays(week[week.length - 1], 1)),
+          done: week.slice(start, end + 1).every((iso) => source.doneOn(iso)),
         });
         start = -1;
       }
     }
   }
-  raw.sort(
-    (a, b) => a.start - b.start || b.end - b.start - (a.end - a.start) || a.todo.created_at.localeCompare(b.todo.created_at),
-  );
+  raw.sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start) || a.source.order.localeCompare(b.source.order));
   const laneEnds: number[] = [];
   const segments: SpanSegment[] = raw.map((seg) => {
     let lane = laneEnds.findIndex((end) => end < seg.start);
@@ -94,6 +113,90 @@ function layoutWeekSpans(week: string[], spanTodos: Todo[], visibleOn: (t: Todo,
     return { ...seg, lane };
   });
   return { segments, laneCount: Math.min(laneEnds.length, MAX_LANES) };
+}
+
+/** 종일 할 일 → 바 원본. 하루짜리 단일 종일 할 일은 같은 제목·1차 태그끼리 묶어 이어진 날짜를 한 바로 */
+function todoSpanSources(allDayTodos: Todo[], visibleOn: (t: Todo, iso: string) => boolean): SpanSource[] {
+  const groups = new Map<string, Todo[]>();
+  const out: SpanSource[] = [];
+  const single = (t: Todo): SpanSource => ({
+    key: `todo:${t.id}`,
+    title: t.title,
+    emoji: null,
+    todo: t,
+    todoOn: (iso) => (visibleOn(t, iso) ? t : undefined),
+    color: null,
+    category: t.category,
+    on: (iso) => visibleOn(t, iso),
+    doneOn: (iso) => isDoneOn(t, iso),
+    order: `1${t.created_at}`,
+    tooltip: `${t.title} · 종일${isMultiDay(t) ? ` · ${rangeLabel(t)}` : ""}`,
+  });
+  for (const t of allDayTodos) {
+    if (t.repeat !== "none" || isMultiDay(t)) {
+      out.push(single(t));
+      continue;
+    }
+    const k = `${t.category}\u0000${t.title.trim()}`;
+    const list = groups.get(k);
+    if (list) list.push(t);
+    else groups.set(k, [t]);
+  }
+  for (const [k, members] of groups) {
+    if (members.length === 1) {
+      out.push(single(members[0]));
+      continue;
+    }
+    const todoOn = (iso: string) => members.find((t) => visibleOn(t, iso));
+    const first = members.reduce((a, b) => (a.created_at <= b.created_at ? a : b));
+    out.push({
+      key: `todos:${k}`,
+      title: first.title,
+      emoji: null,
+      todo: null,
+      todoOn,
+      color: null,
+      category: first.category,
+      on: (iso) => !!todoOn(iso),
+      doneOn: (iso) => {
+        const t = todoOn(iso);
+        return !!t && isDoneOn(t, iso);
+      },
+      order: `1${first.created_at}`,
+      tooltip: `${first.title} · 종일 연속 일정`,
+    });
+  }
+  return out;
+}
+
+/** 직접 등록한 종일 일정 + 외부 캘린더 종일 일정 → 바 원본 (달력에 보이는 날짜 기준) */
+function allDaySpanSources(days: string[], itemsOn: (iso: string) => AllDayItem[]): SpanSource[] {
+  const groups = new Map<string, { item: AllDayItem; dates: Set<string> }>();
+  for (const iso of days) {
+    for (const item of itemsOn(iso)) {
+      const k = item.event ? `ev:${item.event.id}` : `ext:${item.source ?? ""}:${item.color}:${item.title}`;
+      const g = groups.get(k);
+      if (g) g.dates.add(iso);
+      else groups.set(k, { item, dates: new Set([iso]) });
+    }
+  }
+  return [...groups].map(([k, { item, dates }]) => {
+    const event = item.event;
+    return {
+      key: k,
+      title: item.title,
+      emoji: item.emoji,
+      todo: null,
+      todoOn: null,
+      color: item.color,
+      category: null,
+      // 직접 등록 일정은 달력 범위 밖 날짜(주 행 경계 이어짐 판단)도 기간으로 계산
+      on: event ? (iso: string) => coversDate(event, iso) : (iso: string) => dates.has(iso),
+      doneOn: () => false,
+      order: `0${event?.created_at ?? ""}${item.title}`,
+      tooltip: allDayItemTooltip(item),
+    };
+  });
 }
 
 /** 여러 칸에 걸친 바에서 포인터 아래의 날짜 (칸 사이 간격은 무시하고 너비를 칸 수로 나눔) */
@@ -151,8 +254,15 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
 
   const matchesFilter = (t: Todo) => !filtering || filter.includes(t.category);
   // 연결 바 대상: 필터·완료 숨김을 칸 목록과 같은 기준으로 적용 (완료 숨김이면 완료한 날짜에서 바가 끊김)
-  const spanTodos = todos.filter((t) => isSpanTodo(t) && matchesFilter(t));
   const spanVisibleOn = (t: Todo, iso: string) => occursOn(t, iso) && !(hideCompleted && isDoneOn(t, iso));
+  const spanSources = [
+    // 연차·휴가·외부 종일 일정은 태그가 없어 1차 태그 필터와 무관하게 표시 (기존 종일 칩과 같은 기준)
+    ...allDaySpanSources(days, allDayOn),
+    ...todoSpanSources(
+      todos.filter((t) => t.is_all_day && matchesFilter(t)),
+      spanVisibleOn,
+    ),
+  ];
 
   /** 날짜 선택 (모바일 월간 탭은 onPickDate로 일정 화면 열기) */
   const pickDate = (iso: string) => {
@@ -230,7 +340,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
 
       <div className="grid min-h-0 flex-1 grid-rows-6 gap-1 p-1.5 sm:gap-1.5 sm:p-3">
         {weeks.map((week) => {
-          const { segments, laneCount } = layoutWeekSpans(week, spanTodos, spanVisibleOn);
+          const { segments, laneCount } = layoutWeekSpans(week, spanSources);
           const shownSegments = segments.filter((s) => s.lane < MAX_LANES);
           // 줄이 넘쳐 그리지 못한 바는 해당 날짜의 '+N건'에 합산
           const overflowOn = (col: number) => segments.filter((s) => s.lane >= MAX_LANES && s.start <= col && s.end >= col).length;
@@ -254,13 +364,12 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                 const shownAll = hideCompleted ? dayItems.filter((t) => !isDoneOn(t, iso)) : dayItems;
                 // 종일 일정은 연결 바로 그리므로 칸 목록에서 제외 (날짜마다 제목이 중복되지 않게)
                 const items = shownAll
-                  .filter((t) => !isSpanTodo(t))
+                  .filter((t) => !t.is_all_day)
                   .sort(
                     (a, b) =>
                       (timeToMinutes(a.start_time) ?? 9999) - (timeToMinutes(b.start_time) ?? 9999) ||
                       a.created_at.localeCompare(b.created_at),
                   );
-                const allDay = allDayOn(iso);
                 const inMonth = parseISODate(iso).getMonth() === month;
                 const selected = iso === selectedDate;
                 const holiday = getKoreanHoliday(iso);
@@ -338,17 +447,6 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                       !inMonth && "opacity-45",
                     )}
                   >
-                    {/* 종일 일정(직접 등록 + 외부 캘린더): 칩 / 모바일은 색 막대 */}
-                    {allDay.length > 0 && (
-                      <>
-                        <AllDaySummary items={allDay} className="mb-0.5 hidden px-0.5 sm:flex" />
-                        <span
-                          aria-label={`종일 일정 ${allDay.length}건`}
-                          className="mx-auto mb-0.5 block h-1 w-4/5 shrink-0 rounded-full sm:hidden"
-                          style={{ background: allDay[0].color }}
-                        />
-                      </>
-                    )}
                     {/* 모바일: 칸이 좁아 제목 대신 색상 점으로 개수 표시 (외부 일정은 네모 점) */}
                     {(items.length + external.length > 0 || hidden > 0) && (
                       <div
@@ -403,27 +501,44 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                 ];
               })}
 
-              {/* 종일 일정 연결 바: 칸을 가로질러 한 줄로, 주 행이 바뀌면 다음 행 첫 칸에서 이어짐 */}
+              {/* 종일 일정 연결 바: 칸 사이 간격까지 덮도록 grid-column span으로 한 줄, 주 행이 바뀌면 다음 행 첫 칸에서 이어짐 */}
               {shownSegments.map((seg) => {
-                const t = seg.todo;
-                const style = styleOf(t.category);
-                const isSelected = selectedTodoId === t.id;
+                const src = seg.source;
+                const todoAt = (iso: string) => src.todoOn?.(iso);
+                const isTodoBar = !!src.todoOn;
+                const isSelected =
+                  isTodoBar && week.slice(seg.start, seg.end + 1).some((iso) => todoAt(iso)?.id === selectedTodoId);
                 const span = seg.end - seg.start + 1;
-                const label = `${t.title} · 종일${isMultiDay(t) ? ` · ${rangeLabel(t)}` : ""}${seg.fromPrev ? " · 지난주에서 이어짐" : ""}${seg.toNext ? " · 다음 주로 이어짐" : ""}`;
+                const label = `${src.tooltip}${seg.fromPrev ? " · 지난주에서 이어짐" : ""}${seg.toNext ? " · 다음 주로 이어짐" : ""}`;
+                /** 포인터 아래 날짜의 할 일을 선택 (할 일이 아닌 종일 일정은 날짜 선택) */
+                const activate = (iso: string) => {
+                  const t = todoAt(iso);
+                  if (t) pickTodo(t, iso);
+                  else pickDate(iso);
+                };
                 return (
                   <div
-                    key={`${t.id}-${seg.start}`}
+                    key={`${src.key}-${seg.start}`}
                     role="button"
                     tabIndex={0}
-                    draggable
+                    draggable={isTodoBar}
                     title={label}
                     aria-label={label}
-                    aria-pressed={isSelected}
-                    style={{ gridColumn: `${seg.start + 1} / span ${span}`, gridRow: seg.lane + 2 }}
-                    onDragStart={(e) => startTodoDrag(e, t, dateAtPointer(e, week, seg))}
+                    aria-pressed={isTodoBar ? isSelected : undefined}
+                    style={{
+                      gridColumn: `${seg.start + 1} / span ${span}`,
+                      gridRow: seg.lane + 2,
+                      ...(src.color ? allDayChipStyle(src.color) : null),
+                    }}
+                    onDragStart={(e) => {
+                      const iso = dateAtPointer(e, week, seg);
+                      const t = todoAt(iso);
+                      if (t) startTodoDrag(e, t, iso);
+                      else e.preventDefault();
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      pickTodo(t, dateAtPointer(e, week, seg));
+                      activate(dateAtPointer(e, week, seg));
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
@@ -432,7 +547,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                     onKeyDown={(e) => {
                       if (e.key !== "Enter" && e.key !== " ") return;
                       e.preventDefault();
-                      pickTodo(t, week[seg.start]);
+                      activate(week[seg.start]);
                     }}
                     // 바 위로 끌어 놓아도 포인터 아래 날짜 칸으로 이동
                     onDragOver={(e) => {
@@ -449,43 +564,46 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                     className={cn(
                       "group/item relative z-10 flex h-[calc(var(--lane)-2px)] min-w-0 cursor-pointer items-center self-center overflow-hidden border outline-none",
                       "transition-[box-shadow,filter] hover:brightness-[0.97] focus-visible:ring-2 focus-visible:ring-apple-blue/50",
-                      style.block,
-                      // 이어지는 끝은 칸 경계까지 붙이고 각지게, 실제 시작·끝만 안쪽으로 둥글게
+                      src.category !== null && styleOf(src.category).block,
+                      // 이어지는 끝은 칸 경계 밖까지 붙이고 각지게, 실제 시작·끝만 안쪽으로 둥글게
                       seg.fromPrev ? "-ml-px rounded-l-none border-l-0" : "ml-1 rounded-l-md border-l-[3px]",
                       seg.toNext ? "-mr-px rounded-r-none border-r-0" : "mr-1 rounded-r-md",
                       isSelected && "ring-2 ring-apple-blue/50",
                       seg.done && "opacity-60",
                     )}
                   >
-                    {/* 완료 체크: 바 안 왼쪽 끝에 고정 (바와 같은 줄이라 클릭 영역이 어긋나지 않음)
+                    {/* 완료 체크: 할 일 하나로 된 바에만. 바 안 왼쪽 끝에 고정 (클릭 영역이 어긋나지 않음)
                         기간 일정은 이 조각의 마지막 날 기준 → 기간 끝이 아니면 확인 창, 끝이면 바로 기간 전체 완료 */}
-                    <button
-                      type="button"
-                      draggable={false}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void toggleDone(t, week[seg.end]);
-                      }}
-                      onDoubleClick={(e) => e.stopPropagation()}
-                      aria-label={seg.done ? `${t.title} 완료 취소` : `${t.title} 완료`}
-                      title={seg.done ? "완료 취소" : isMultiDay(t) ? "기간 전체 완료" : "완료"}
-                      className={cn(
-                        "ml-0.5 hidden size-3 shrink-0 items-center justify-center rounded-full border outline-none sm:flex",
-                        "focus-visible:ring-2 focus-visible:ring-apple-blue/50",
-                        seg.done ? "border-apple-mint bg-apple-mint" : "border-current bg-white/70 hover:bg-white",
-                      )}
-                    >
-                      <Check className={cn("size-2 text-white", !seg.done && "opacity-0")} strokeWidth={3.5} />
-                    </button>
+                    {src.todo && (
+                      <button
+                        type="button"
+                        draggable={false}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void toggleDone(src.todo!, week[seg.end]);
+                        }}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        aria-label={seg.done ? `${src.title} 완료 취소` : `${src.title} 완료`}
+                        title={seg.done ? "완료 취소" : isMultiDay(src.todo) ? "기간 전체 완료" : "완료"}
+                        className={cn(
+                          "ml-0.5 hidden size-3 shrink-0 items-center justify-center rounded-full border outline-none sm:flex",
+                          "focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+                          seg.done ? "border-apple-mint bg-apple-mint" : "border-current bg-white/70 hover:bg-white",
+                        )}
+                      >
+                        <Check className={cn("size-2 text-white", !seg.done && "opacity-0")} strokeWidth={3.5} />
+                      </button>
+                    )}
                     <span
                       className={cn(
                         "hidden min-w-0 truncate px-1 text-[11px] font-semibold leading-none sm:block",
                         seg.done && "line-through",
                       )}
                     >
-                      {t.title}
+                      {src.emoji && <span aria-hidden className="mr-0.5">{src.emoji}</span>}
+                      {src.title}
                     </span>
-                    {!seg.toNext && <EndHandle todo={t} className={style.text} />}
+                    {src.todo && !seg.toNext && <EndHandle todo={src.todo} className={styleOf(src.todo.category).text} />}
                   </div>
                 );
               })}
