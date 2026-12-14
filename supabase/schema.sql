@@ -155,4 +155,4 @@ create policy "lunch_skips: owner only" on public.lunch_skips
 -- 테이블·RLS·rename_category()·Realtime 정의는 migrations/014_user_categories.sql과 동일합니다.
 
 -- ─────────────────────── all_day_events (종일 일정: 연차·휴가·여행) ───────────────────────
--- 테이블·RLS·Realtime 정의는 migrations/013_all_day_events.sql과 동일합니다.
+-- 테이블·RLS·Realtime 정의는 migrations/013_all_day_events.sql과 동일합니다. 휴일 지정 컬럼 is_off_day는 023.

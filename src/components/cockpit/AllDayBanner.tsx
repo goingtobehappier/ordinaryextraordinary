@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, Loader2, Plus, Trash2, X } from "lucide-react";
+import { CalendarDays, CalendarOff, Loader2, Plus, Trash2, X } from "lucide-react";
 import {
   ALL_DAY_COLORS,
   ALL_DAY_EMOJIS,
@@ -22,8 +22,6 @@ const md = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10
 
 /** 칩 배경·테두리용 반투명 색 (#rrggbb + alpha) */
 const tint = (hex: string, alpha: string) => `${hex}${alpha}`;
-
-type Editing = { mode: "add" } | { mode: "edit"; event: AllDayEvent } | null;
 
 /** 해당 날짜에 걸치는 종일 일정 (등록순) */
 export function useAllDayOn(date: string) {
@@ -144,7 +142,7 @@ export const allDayChipStyle = (color: string) => ({
 export function AllDayInline({ date, compact = false, className }: { date: string; compact?: boolean; className?: string }) {
   const events = useAllDayOn(date);
   const externalAllDay = useAllDayItemsByDate()(date).filter((i) => !i.event);
-  const [editing, setEditing] = useState<Editing>(null);
+  const openEditor = useAllDay((s) => s.openEditor);
 
   return (
     <div className={cn("flex min-w-0 items-center gap-1 overflow-x-auto py-0.5 scroll-thin", className)} aria-label="종일 일정">
@@ -152,13 +150,14 @@ export function AllDayInline({ date, compact = false, className }: { date: strin
         <button
           key={e.id}
           type="button"
-          onClick={() => setEditing({ mode: "edit", event: e })}
-          title={`${e.title}${e.end_date ? ` (${md(e.date)}–${md(e.end_date)})` : ""} · 눌러서 수정`}
+          onClick={() => openEditor(date, e)}
+          title={`${e.title}${e.end_date ? ` (${md(e.date)}–${md(e.end_date)})` : ""}${e.is_off_day ? " · 휴일(업무 일정 제외)" : ""} · 눌러서 수정`}
           className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-[filter,transform] hover:brightness-95 active:scale-[0.97]"
           style={allDayChipStyle(e.color)}
         >
           <span aria-hidden>{e.emoji}</span>
           <span className={cn("truncate", compact ? "max-w-[88px]" : "max-w-[160px]")}>{e.title}</span>
+          {e.is_off_day && <CalendarOff className="size-3 shrink-0" aria-label="휴일" />}
           {e.end_date && !compact && (
             <span className="font-medium tabular-nums opacity-70">
               {md(e.date)}–{md(e.end_date)}
@@ -180,7 +179,7 @@ export function AllDayInline({ date, compact = false, className }: { date: strin
       ))}
       <button
         type="button"
-        onClick={() => setEditing({ mode: "add" })}
+        onClick={() => openEditor(date)}
         className="flex h-7 shrink-0 items-center gap-0.5 rounded-full border border-dashed border-black/15 px-2 text-xs font-medium text-ink-2 transition-colors hover:border-apple-blue/40 hover:text-apple-blue"
         aria-label="종일 일정 추가"
         title="종일 일정 추가 (연차·휴가·여행 등)"
@@ -193,15 +192,16 @@ export function AllDayInline({ date, compact = false, className }: { date: strin
           </span>
         )}
       </button>
-      {editing && (
-        <AllDayDialog
-          date={date}
-          event={editing.mode === "edit" ? editing.event : null}
-          onClose={() => setEditing(null)}
-        />
-      )}
     </div>
   );
+}
+
+/** 종일 일정 추가·수정 모달. Cockpit에 하나만 두고 useAllDay.openEditor로 어느 뷰에서든 엶 */
+export function AllDayEditorHost() {
+  const editor = useAllDay((s) => s.editor);
+  const close = useAllDay((s) => s.closeEditor);
+  if (!editor) return null;
+  return <AllDayDialog key={editor.event?.id ?? `new-${editor.date}`} date={editor.date} event={editor.event} onClose={close} />;
 }
 
 function AllDayDialog({ date, event, onClose }: { date: string; event: AllDayEvent | null; onClose: () => void }) {
@@ -211,8 +211,15 @@ function AllDayDialog({ date, event, onClose }: { date: string; event: AllDayEve
 
   const [form, setForm] = useState<AllDayInput>(() =>
     event
-      ? { date: event.date, end_date: event.end_date, title: event.title, emoji: event.emoji, color: event.color }
-      : { date, end_date: null, title: "", emoji: ALL_DAY_PRESETS[0].emoji, color: ALL_DAY_PRESETS[0].color },
+      ? {
+          date: event.date,
+          end_date: event.end_date,
+          title: event.title,
+          emoji: event.emoji,
+          color: event.color,
+          is_off_day: event.is_off_day === true,
+        }
+      : { date, end_date: null, title: "", emoji: ALL_DAY_PRESETS[0].emoji, color: ALL_DAY_PRESETS[0].color, is_off_day: false },
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -398,6 +405,25 @@ function AllDayDialog({ date, event, onClose }: { date: string; event: AllDayEve
             />
           </label>
         </div>
+
+        {/* 휴일 지정: 이 기간에는 '업무' 일정이 생성·표시·알림되지 않음 (개인·일반 일정은 그대로) */}
+        <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-md bg-black/[0.03] px-3 py-2.5">
+          <input
+            type="checkbox"
+            checked={!!form.is_off_day}
+            onChange={(e) => patch({ is_off_day: e.target.checked })}
+            className="mt-0.5 size-4 shrink-0 accent-[#c4271d]"
+          />
+          <span className="min-w-0">
+            <span className="flex items-center gap-1 text-[13px] font-semibold text-ink">
+              <CalendarOff className="size-3.5 text-[#c4271d]" aria-hidden />
+              휴일로 지정
+            </span>
+            <span className="mt-0.5 block break-keep text-xs text-ink-2">
+              이 기간에는 &apos;업무&apos; 일정이 생성·표시·알림되지 않습니다. 개인·일반 일정은 그대로 보입니다.
+            </span>
+          </span>
+        </label>
 
         {(error || rangeInvalid) && (
           <p className="mt-2 break-keep text-xs text-[#c4271d]" role="alert">

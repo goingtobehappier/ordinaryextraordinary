@@ -29,7 +29,7 @@ import { HideCompletedToggle } from "./HideCompletedToggle";
 import { GlassButton, GlassPanel } from "@/components/ui/Glass";
 import { isDateDrop, useDropToDate } from "./WeekBar";
 import { allDayChipStyle, allDayItemTooltip, useAllDayItemsByDate, type AllDayItem } from "./AllDayBanner";
-import { coversDate } from "@/store/allDay";
+import { coversDate, useAllDay, type AllDayEvent } from "@/store/allDay";
 import { EndHandle } from "./RangeBar";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
 import { ExternalEventRow, useExternalEventsByDate, useSourceColors } from "./ExternalEvents";
@@ -62,6 +62,8 @@ type SpanSource = {
   /** 같은 위치·길이일 때 줄 배치 순서 */
   order: string;
   tooltip: string;
+  /** 직접 등록한 종일 일정(all_day_events) 바: 누르면 수정 모달 */
+  event?: AllDayEvent | null;
 };
 
 /** 한 주 행 안의 연결 바 조각 */
@@ -194,7 +196,8 @@ function allDaySpanSources(days: string[], itemsOn: (iso: string) => AllDayItem[
       on: event ? (iso: string) => coversDate(event, iso) : (iso: string) => dates.has(iso),
       doneOn: () => false,
       order: `0${event?.created_at ?? ""}${item.title}`,
-      tooltip: allDayItemTooltip(item),
+      tooltip: `${allDayItemTooltip(item)}${event?.is_off_day ? " · 휴일(업무 일정 제외)" : ""}${event ? " · 눌러서 수정" : ""}`,
+      event,
     };
   });
 }
@@ -265,6 +268,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
   ];
 
   /** 날짜 선택 (모바일 월간 탭은 onPickDate로 일정 화면 열기) */
+  const openAllDayEditor = useAllDay((s) => s.openEditor);
   const pickDate = (iso: string) => {
     if (iso !== selectedDate) setSelectedDate(iso);
     onPickDate?.(iso);
@@ -510,11 +514,14 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                   isTodoBar && week.slice(seg.start, seg.end + 1).some((iso) => todoAt(iso)?.id === selectedTodoId);
                 const span = seg.end - seg.start + 1;
                 const label = `${src.tooltip}${seg.fromPrev ? " · 지난주에서 이어짐" : ""}${seg.toNext ? " · 다음 주로 이어짐" : ""}`;
-                /** 포인터 아래 날짜의 할 일을 선택 (할 일이 아닌 종일 일정은 날짜 선택) */
+                /** 포인터 아래 날짜의 할 일을 선택. 직접 등록한 종일 일정은 날짜 선택 + 수정 모달, 외부 일정은 날짜 선택 */
                 const activate = (iso: string) => {
                   const t = todoAt(iso);
                   if (t) pickTodo(t, iso);
-                  else pickDate(iso);
+                  else {
+                    pickDate(iso);
+                    if (src.event) openAllDayEditor(iso, src.event);
+                  }
                 };
                 return (
                   <div

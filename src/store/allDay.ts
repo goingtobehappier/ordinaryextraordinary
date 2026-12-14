@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { createClient } from "@/lib/supabase/client";
 import { useCockpit } from "./cockpit";
+import { offDayRangeMarker, setOffDayMarkerSource } from "@/lib/date";
 
 /** 종일 일정 (연차·휴가·여행 등). date ~ end_date(포함), end_date가 없으면 하루 */
 export type AllDayEvent = {
@@ -13,10 +14,12 @@ export type AllDayEvent = {
   title: string;
   emoji: string;
   color: string;
+  /** 휴일 지정 (023). true면 이 기간에는 '업무' 일정이 생성·노출·알림되지 않음. 마이그레이션 전 행은 undefined */
+  is_off_day?: boolean;
   created_at: string;
 };
 
-export type AllDayInput = Pick<AllDayEvent, "date" | "end_date" | "title" | "emoji" | "color">;
+export type AllDayInput = Pick<AllDayEvent, "date" | "end_date" | "title" | "emoji" | "color"> & { is_off_day?: boolean };
 
 /** 빠른 추가 프리셋 */
 export const ALL_DAY_PRESETS: { title: string; emoji: string; color: string }[] = [
@@ -38,7 +41,9 @@ export const coversDate = (e: Pick<AllDayEvent, "date" | "end_date">, iso: strin
 type DbError = { code?: string; message: string };
 
 const describe = (e: DbError) =>
-  e.code === "42P01" || e.code === "PGRST205"
+  e.code === "PGRST204" && /is_off_day/.test(e.message)
+    ? "휴일 지정 컬럼이 없습니다. supabase/migrations/023_all_day_events_off_day.sql을 실행해 주세요."
+    : e.code === "42P01" || e.code === "PGRST205"
     ? "종일 일정 테이블이 없습니다. supabase/migrations/013_all_day_events.sql을 실행해 주세요."
     : e.code === "23514"
       ? "종료일은 시작일 이후여야 합니다."
@@ -48,11 +53,18 @@ const sortEvents = (list: AllDayEvent[]) =>
   [...list].sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at));
 
 /** 빈 종료일·시작일과 같은 종료일은 null(하루 일정)로 */
-const normalizeInput = (input: AllDayInput): AllDayInput => ({
-  ...input,
-  title: input.title.trim(),
-  end_date: input.end_date && input.end_date > input.date ? input.end_date : null,
-});
+const normalizeInput = (input: AllDayInput, wasOffDay = false): AllDayInput => {
+  const out: AllDayInput = {
+    date: input.date,
+    title: input.title.trim(),
+    emoji: input.emoji,
+    color: input.color,
+    end_date: input.end_date && input.end_date > input.date ? input.end_date : null,
+  };
+  // 휴일 컬럼(023)은 켤 때·끌 때만 보냄 → 마이그레이션 전에도 일반 종일 일정 추가·수정은 그대로 동작
+  if (input.is_off_day || wasOffDay) out.is_off_day = !!input.is_off_day;
+  return out;
+};
 
 type AllDayState = {
   events: AllDayEvent[];
@@ -65,12 +77,19 @@ type AllDayState = {
   update: (id: string, input: AllDayInput) => Promise<string | null>;
   remove: (id: string) => Promise<string | null>;
   reset: () => void;
+  /** 열려 있는 종일 일정 추가·수정 모달 (월간·주간·일간 어디서 열어도 Cockpit의 한 모달로) */
+  editor: { date: string; event: AllDayEvent | null } | null;
+  openEditor: (date: string, event?: AllDayEvent | null) => void;
+  closeEditor: () => void;
 };
 
 export const useAllDay = create<AllDayState>()((set, get) => ({
   events: [],
   loadedRange: null,
   loadError: null,
+  editor: null,
+  openEditor: (date, event = null) => set({ editor: { date, event } }),
+  closeEditor: () => set({ editor: null }),
 
   load: async (from, to, force = false) => {
     const key = `${from}_${to}`;
@@ -117,8 +136,8 @@ export const useAllDay = create<AllDayState>()((set, get) => ({
   },
 
   update: async (id, raw) => {
-    const input = normalizeInput(raw);
     const prev = get().events;
+    const input = normalizeInput(raw, prev.find((e) => e.id === id)?.is_off_day === true);
     set({ events: sortEvents(prev.map((e) => (e.id === id ? { ...e, ...input } : e))) });
     const { error } = await createClient().from("all_day_events").update(input).eq("id", id);
     if (error) {
@@ -139,5 +158,12 @@ export const useAllDay = create<AllDayState>()((set, get) => ({
     return null;
   },
 
-  reset: () => set({ events: [], loadedRange: null, loadError: null }),
+  reset: () => set({ events: [], loadedRange: null, loadError: null, editor: null }),
 }));
+
+// '휴일'을 켠 종일 일정 → 업무 일정 제외 날짜 (lib/date.ts occursOn이 사용)
+setOffDayMarkerSource(
+  "allDayEvents",
+  () => useAllDay.getState().events,
+  (list) => list.filter((e) => e.is_off_day === true).map(offDayRangeMarker),
+);

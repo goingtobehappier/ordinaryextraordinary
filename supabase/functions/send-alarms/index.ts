@@ -311,6 +311,21 @@ Deno.serve(async (req) => {
     offDayMarkers.set(m.user_id, [...(offDayMarkers.get(m.user_id) ?? []), m]);
   }
 
+  // '휴일'을 켠 종일 일정(all_day_events.is_off_day, 023). 기간(date ~ end_date)의 매일이 휴일
+  const { data: evRows, error: evErr } = await db
+    .from("all_day_events")
+    .select("id,user_id,title,date,end_date")
+    .in("user_id", userIds)
+    .eq("is_off_day", true)
+    .lte("date", nextDay(todays[todays.length - 1]))
+    .or(`end_date.gte.${offFrom},and(end_date.is.null,date.gte.${offFrom})`);
+  // 023 미적용 등으로 실패해도 알림은 계속 (주말·공휴일·휴일 태그 규칙만으로)
+  if (evErr) console.warn("off-day all_day_events:", evErr.message);
+  for (const e of (evRows ?? []) as { id: string; user_id: string; title: string; date: string; end_date: string | null }[]) {
+    const m = normalize({ ...e, category: "", tags: [OFF_DAY_TAG], repeat: "none", is_all_day: true });
+    offDayMarkers.set(m.user_id, [...(offDayMarkers.get(m.user_id) ?? []), m]);
+  }
+
   // 지금 울려야 할 알림
   const due: Alarm[] = [];
   for (const g of groups.values()) {

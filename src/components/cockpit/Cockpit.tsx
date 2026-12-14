@@ -41,6 +41,7 @@ import { useCategories } from "@/store/categories";
 import { CategoryEditor } from "./CategoryEditor";
 import { RepeatScopeDialog } from "./RepeatScopeDialog";
 import { AllDayEndDialog } from "./AllDayEndDialog";
+import { AllDayEditorHost } from "./AllDayBanner";
 import { FloatingAssistant, useAssistantHotkey } from "./FloatingAssistant";
 
 const noopSubscribe = () => () => {};
@@ -390,6 +391,8 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       {categoryEditorOpen && <CategoryEditor />}
       <RepeatScopeDialog />
       <AllDayEndDialog />
+      {/* 종일 일정(연차·휴가·휴일) 추가·수정: 월간·주간·일간 어디서 열어도 이 모달 하나 */}
+      <AllDayEditorHost />
       <TaskReminders userId={user.id} />
       <FloatingAssistant />
       <OnboardingTour userId={user.id} />

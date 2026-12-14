@@ -151,25 +151,33 @@ export function isOffDayMarker(todo: { is_all_day?: boolean; tags?: readonly str
 }
 
 /**
- * 사용자 지정 휴일의 출처. 앱은 store가 현재 할 일 목록을 넘겨 줌(setOffDayMarkerSource).
- * 목록 배열이 바뀔 때만 다시 계산하고, 날짜별 결과는 캐시
+ * 사용자 지정 휴일의 출처들. 앱은 store가 등록함
+ *  - "todos": '휴일' 태그가 붙은 종일 할 일
+ *  - "allDayEvents": '휴일'을 켠 종일 일정(all_day_events.is_off_day)
+ * 각 출처의 목록 배열이 바뀔 때만 다시 계산하고, 날짜별 결과는 캐시
  */
-let markerSource: () => readonly MarkerLike[] = () => [];
-let markerKey: readonly MarkerLike[] | null = null;
+type OffDaySource = { list: () => readonly unknown[]; toMarkers: (list: readonly unknown[]) => MarkerLike[] };
+const offDaySources = new Map<string, OffDaySource>();
+let markerKeys: (readonly unknown[])[] = [];
 let markers: MarkerLike[] = [];
 const userOffCache = new Map<string, boolean>();
 
-export function setOffDayMarkerSource(source: () => readonly MarkerLike[]): void {
-  markerSource = source;
-  markerKey = null;
+export function setOffDayMarkerSource<T>(
+  name: string,
+  list: () => readonly T[],
+  toMarkers: (list: readonly T[]) => MarkerLike[],
+): void {
+  offDaySources.set(name, { list, toMarkers: toMarkers as OffDaySource["toMarkers"] });
+  markerKeys = [];
 }
 
-/** 사용자가 '휴일' 종일 일정으로 지정한 날짜인지 */
+/** 사용자가 '휴일'로 지정한 날짜인지 (종일 할 일 + 종일 일정) */
 export function isUserOffDay(iso: string): boolean {
-  const src = markerSource();
-  if (src !== markerKey) {
-    markerKey = src;
-    markers = src.filter(isOffDayMarker);
+  const sources = [...offDaySources.values()];
+  const lists = sources.map((s) => s.list());
+  if (lists.length !== markerKeys.length || lists.some((l, i) => l !== markerKeys[i])) {
+    markerKeys = lists;
+    markers = sources.flatMap((s, i) => s.toMarkers(lists[i]));
     userOffCache.clear();
   }
   if (!markers.length) return false;
@@ -179,6 +187,11 @@ export function isUserOffDay(iso: string): boolean {
     userOffCache.set(iso, v);
   }
   return v;
+}
+
+/** 종일 일정(all_day_events)의 휴일 기간 → 휴일 판별용 표시 (date ~ end_date, 반복 없음) */
+export function offDayRangeMarker(e: { date: string; end_date: string | null }): MarkerLike {
+  return { date: e.date, end_date: e.end_date, repeat: "none", is_all_day: true, tags: [OFF_DAY_TAG] };
 }
 
 /** 업무 일정이 쉬는 날: 토·일요일, 공휴일·대체공휴일, 사용자 지정 '휴일' */

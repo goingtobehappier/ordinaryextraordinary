@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 import { GlassInput, GlassPanel } from "@/components/ui/Glass";
 import { TodoList } from "./TodoBoard";
 import { TimeBlocks } from "./TimeBlocks";
+import { AllDayInline } from "./AllDayBanner";
 import { createClient } from "@/lib/supabase/client";
 import { resolveTodoTags } from "@/lib/tagInference";
 import { useCategories } from "@/store/categories";
@@ -196,6 +197,9 @@ export function DayTaskPanel({ className }: { className?: string }) {
           </button>
         )}
       </form>
+
+      {/* 종일 일정(연차·휴가·휴일): 칩을 누르면 수정, '+'로 추가 — 휴일로 지정하면 이 날짜에는 업무 일정 제외 */}
+      <AllDayInline date={selectedDate} compact className="border-b border-black/5 px-4 py-1.5" />
 
       {mode === "list" ? (
         <TodoList
