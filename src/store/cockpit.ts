@@ -17,6 +17,7 @@ import {
   spanDates,
   pruneOverrides,
   rangeEnd,
+  setOffDayMarkerSource,
   shiftOverrides,
   timedOn,
   todayISO,
@@ -1062,3 +1063,6 @@ export const useCockpit = create<CockpitState>()(
     },
   ),
 );
+
+// 사용자가 '휴일'로 지정한 종일 일정 → 업무 일정 제외 날짜. 지금 불러온 할 일 목록을 기준으로 판별 (occursOn이 사용)
+setOffDayMarkerSource(() => useCockpit.getState().todos);

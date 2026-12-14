@@ -54,6 +54,8 @@ type Todo = {
   skipped_dates: string[];
   /** 기간 업무의 날짜별 시간 (020). 키가 없는 날짜는 start_time·end_time */
   date_time_overrides: Record<string, { start_time: string | null; end_time: string | null }>;
+  /** 종일 일정 (022) */
+  is_all_day: boolean;
 };
 type Sub = { endpoint: string; user_id: string; p256dh: string; auth: string; tz: string };
 type Alarm = {
@@ -105,8 +107,25 @@ function isDone(t: Todo, iso: string): boolean {
 /** 영업일(토·일 + 공휴일·대체공휴일 제외) 기준으로만 생성·노출·알림하는 업무 일정 (1차 태그 고정 슬롯 '업무') */
 const WORK_CATEGORY = "업무";
 const isWeekend = (iso: string) => weekdayIndex(iso) >= 5;
-/** 휴무일이 이어질 수 있는 최대 일수 (설·추석 연휴 + 주말 + 대체공휴일 여유) */
-const MAX_OFF_RUN = 14;
+/** 휴무일이 이어질 수 있는 최대 일수 (설·추석 연휴, 사용자 지정 장기 휴가 + 주말 여유) */
+const MAX_OFF_RUN = 45;
+/** 사용자 지정 휴일: 이 2차 태그가 붙은 종일 일정의 날짜에는 업무 일정 알림을 보내지 않음 (앱 lib/date.ts OFF_DAY_TAG) */
+const OFF_DAY_TAG = "휴일";
+const isOffDayMarker = (t: Todo) => t.is_all_day && t.tags.includes(OFF_DAY_TAG);
+/** 요청마다 새로 채우는 사용자별 '휴일' 종일 일정과 날짜별 판별 캐시 */
+let offDayMarkers = new Map<string, Todo[]>();
+const userOffCache = new Map<string, boolean>();
+function isUserOffDay(userId: string, iso: string): boolean {
+  const list = offDayMarkers.get(userId);
+  if (!list?.length) return false;
+  const key = `${userId}|${iso}`;
+  let v = userOffCache.get(key);
+  if (v === undefined) {
+    v = list.some((m) => occursOn(m, iso));
+    userOffCache.set(key, v);
+  }
+  return v;
+}
 const addDaysUtc = (iso: string, n: number) => {
   const d = utc(iso);
   d.setUTCDate(d.getUTCDate() + n);
@@ -115,28 +134,33 @@ const addDaysUtc = (iso: string, n: number) => {
 
 function occursOn(t: Todo, iso: string): boolean {
   if (iso < t.date) return false;
-  const work = t.category === WORK_CATEGORY;
+  // '휴일' 표시 일정 자체는 업무 규칙을 받지 않음 (순환 방지)
+  const work = t.category === WORK_CATEGORY && !isOffDayMarker(t);
+  /** 업무 일정이 쉬는 날: 토·일, 공휴일·대체공휴일, 사용자 지정 '휴일' */
+  const nonWorking = (d: string) => isWeekendOrHoliday(d) || isUserOffDay(t.user_id, d);
   if (t.repeat === "none") {
     // 업무 기간 일정은 중간 휴무일(주말·공휴일) 제외 (사용자가 고른 시작일·종료일은 그대로)
     const end = t.end_date && t.end_date > t.date ? t.end_date : t.date;
     if (iso > end) return false;
-    return !work || iso === t.date || iso === end || !isWeekendOrHoliday(iso);
+    return !work || iso === t.date || iso === end || !nonWorking(iso);
   }
   if (t.skipped_dates.includes(iso)) return false;
   if (work && (t.repeat === "monthly" || t.repeat === "quarterly" || t.repeat === "yearly")) {
     // 휴무일에 걸린 회차는 다음 영업일로
     if (iso === t.date) return true;
-    if (isWeekendOrHoliday(iso)) return false;
+    if (nonWorking(iso)) return false;
     const step = t.repeat === "quarterly" ? 3 : t.repeat === "yearly" ? 12 : 1;
     const hit = (d: string) => d > t.date && occursEveryMonths(t.date, d, step);
     if (hit(iso)) return true;
-    for (let d = addDaysUtc(iso, -1), i = 0; i < MAX_OFF_RUN && isWeekendOrHoliday(d); d = addDaysUtc(d, -1), i++) {
+    for (let d = addDaysUtc(iso, -1), i = 0; i < MAX_OFF_RUN && nonWorking(d); d = addDaysUtc(d, -1), i++) {
       if (hit(d)) return true;
     }
     return false;
   }
-  if (t.repeat === "daily") return !work || iso === t.date || !isWeekendOrHoliday(iso);
-  if (work && t.repeat === "weekly" && iso !== t.date && !isWeekend(t.date) && isHoliday(iso)) return false;
+  if (t.repeat === "daily") return !work || iso === t.date || !nonWorking(iso);
+  if (work && t.repeat === "weekly" && iso !== t.date && !isWeekend(t.date) && (isHoliday(iso) || isUserOffDay(t.user_id, iso))) {
+    return false;
+  }
   // 평일 반복: 앱과 같이 휴무일 제외 (시작일은 그대로)
   if (t.repeat === "weekdays") return iso === t.date || !isWeekendOrHoliday(iso);
   if (t.repeat === "weekly") return weekdayIndex(iso) === weekdayIndex(t.date);
@@ -193,6 +217,7 @@ function normalize(r: Record<string, unknown>): Todo {
       row.date_time_overrides && typeof row.date_time_overrides === "object" && !Array.isArray(row.date_time_overrides)
         ? row.date_time_overrides
         : {},
+    is_all_day: row.is_all_day === true,
   };
 }
 
@@ -266,6 +291,25 @@ Deno.serve(async (req) => {
     .or(`repeat.neq.none,date.gte.${todays[0]},end_date.gte.${todays[0]}`);
   if (todoErr) return Response.json({ error: todoErr.message }, { status: 500 });
   const todos = (todoRows ?? []).map(normalize);
+
+  // 사용자 지정 '휴일' 종일 일정 (시간이 없어 위 조회에서 빠질 수 있으므로 따로). 매월 회차를 다음 영업일로 미루는
+  // 판별이 앞쪽 연속 휴무일을 거슬러 보므로 그만큼 이전 기간까지
+  const offFrom = addDaysUtc(todays[0], -MAX_OFF_RUN - 1);
+  const { data: offRows, error: offErr } = await db
+    .from("todos")
+    .select("*")
+    .in("user_id", userIds)
+    .eq("is_all_day", true)
+    .contains("tags", [OFF_DAY_TAG])
+    .lte("date", nextDay(todays[todays.length - 1]))
+    .or(`repeat.neq.none,date.gte.${offFrom},end_date.gte.${offFrom}`);
+  // 휴일 조회 실패(022 미적용 등)는 알림 자체를 막지 않음: 주말·공휴일 규칙만으로 계속
+  if (offErr) console.warn("off-day markers:", offErr.message);
+  offDayMarkers = new Map();
+  userOffCache.clear();
+  for (const m of (offRows ?? []).map(normalize)) {
+    offDayMarkers.set(m.user_id, [...(offDayMarkers.get(m.user_id) ?? []), m]);
+  }
 
   // 지금 울려야 할 알림
   const due: Alarm[] = [];

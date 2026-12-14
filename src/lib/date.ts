@@ -140,48 +140,97 @@ export function isWorkTodo(todo: { category?: string | null }): boolean {
   return todo.category === DEFAULT_CATEGORIES[WORK_SLOT];
 }
 
-/** 휴무일이 이어질 수 있는 최대 일수 (설·추석 연휴 + 주말 + 대체공휴일 여유) */
-const MAX_OFF_RUN = 14;
+/** 사용자 지정 휴일을 나타내는 2차 태그. 종일 일정에 이 태그가 있으면 그 날짜(기간·반복 회차)는 업무 휴무일 */
+export const OFF_DAY_TAG = "휴일";
+
+type MarkerLike = RangeLike & { skipped_dates?: string[]; category?: string | null; is_all_day?: boolean; tags?: string[] };
+
+/** '휴일'로 지정한 종일 일정인지 (휴일 표시 자체는 업무 규칙에서 빠지고 항상 그대로 보임) */
+export function isOffDayMarker(todo: { is_all_day?: boolean; tags?: readonly string[] | null }): boolean {
+  return todo.is_all_day === true && !!todo.tags?.includes(OFF_DAY_TAG);
+}
+
+/**
+ * 사용자 지정 휴일의 출처. 앱은 store가 현재 할 일 목록을 넘겨 줌(setOffDayMarkerSource).
+ * 목록 배열이 바뀔 때만 다시 계산하고, 날짜별 결과는 캐시
+ */
+let markerSource: () => readonly MarkerLike[] = () => [];
+let markerKey: readonly MarkerLike[] | null = null;
+let markers: MarkerLike[] = [];
+const userOffCache = new Map<string, boolean>();
+
+export function setOffDayMarkerSource(source: () => readonly MarkerLike[]): void {
+  markerSource = source;
+  markerKey = null;
+}
+
+/** 사용자가 '휴일' 종일 일정으로 지정한 날짜인지 */
+export function isUserOffDay(iso: string): boolean {
+  const src = markerSource();
+  if (src !== markerKey) {
+    markerKey = src;
+    markers = src.filter(isOffDayMarker);
+    userOffCache.clear();
+  }
+  if (!markers.length) return false;
+  let v = userOffCache.get(iso);
+  if (v === undefined) {
+    v = markers.some((m) => occursOn(m, iso));
+    userOffCache.set(iso, v);
+  }
+  return v;
+}
+
+/** 업무 일정이 쉬는 날: 토·일요일, 공휴일·대체공휴일, 사용자 지정 '휴일' */
+export function isNonWorkingDay(iso: string): boolean {
+  return isWeekendOrHoliday(iso) || isUserOffDay(iso);
+}
+
+/** 휴무일이 이어질 수 있는 최대 일수 (설·추석 연휴, 사용자 지정 장기 휴가 + 주말 여유) */
+const MAX_OFF_RUN = 45;
 
 /**
  * 반복 규칙을 고려해 todo가 특정 날짜에 발생하는지 (제외한 회차 skipped_dates는 발생하지 않음)
  *
- * 업무(1차 태그 '업무') 일정은 휴무일(토·일요일 + 공휴일·대체공휴일, isWeekendOrHoliday)을 빼고
+ * 업무(1차 태그 '업무') 일정은 휴무일(토·일요일 + 공휴일·대체공휴일 + 사용자 지정 '휴일', isNonWorkingDay)을 빼고
  * 영업일 기준으로 생성·노출. 다른 일정은 휴무일에도 그대로
  * - 기간 업무: 기간 중 휴무일은 건너뜀. 사용자가 고른 시작일·종료일은 휴무일이어도 표시(완료 기준일 유지)
  * - 매일: 휴무일 제외 (사용자가 고른 시작일은 그대로)
- * - 매주: 시작일 요일 그대로, 그 요일이 공휴일이면 건너뜀 (주말 요일을 직접 골랐다면 사용자 선택을 따름)
+ * - 매주: 시작일 요일 그대로, 그 요일이 공휴일·사용자 지정 휴일이면 건너뜀 (주말 요일을 직접 골랐다면 사용자 선택을 따름)
  * - 매월·분기·매년: 회차가 휴무일이면 다음 영업일로 미룸
  */
 export function occursOn(
-  todo: RangeLike & { skipped_dates?: string[]; category?: string | null },
+  todo: MarkerLike,
   iso: string,
 ): boolean {
   if (iso < todo.date) return false;
-  const work = isWorkTodo(todo);
+  // '휴일' 표시 일정은 업무 태그여도 휴무일 규칙을 받지 않음 (자기 자신을 지우는 순환 방지)
+  const work = isWorkTodo(todo) && !isOffDayMarker(todo);
   const repeat: Repeat = todo.repeat;
   // 단일 업무: 기간 업무면 시작일~종료일 내내 표시 (업무는 중간 휴무일 제외)
   if (repeat === "none") {
     const end = rangeEnd(todo);
     if (iso > end) return false;
-    return !work || iso === todo.date || iso === end || !isWeekendOrHoliday(iso);
+    return !work || iso === todo.date || iso === end || !isNonWorkingDay(iso);
   }
   if (todo.skipped_dates?.includes(iso)) return false;
   if (work && (repeat === "monthly" || repeat === "quarterly" || repeat === "yearly")) {
     // 휴무일에 걸린 회차는 다음 영업일로. 시작일 자체는 사용자가 고른 날짜 그대로
     if (iso === todo.date) return true;
-    if (isWeekendOrHoliday(iso)) return false;
+    if (isNonWorkingDay(iso)) return false;
     const step = repeat === "quarterly" ? 3 : repeat === "yearly" ? 12 : 1;
     const hit = (d: string) => d > todo.date && occursEveryMonths(todo.date, d, step);
     if (hit(iso)) return true;
     // 바로 앞의 연속 휴무일 중에 회차가 있었으면 오늘(첫 영업일)로 미뤄진 것
-    for (let d = addDays(iso, -1), i = 0; i < MAX_OFF_RUN && isWeekendOrHoliday(d); d = addDays(d, -1), i++) {
+    for (let d = addDays(iso, -1), i = 0; i < MAX_OFF_RUN && isNonWorkingDay(d); d = addDays(d, -1), i++) {
       if (hit(d)) return true;
     }
     return false;
   }
-  if (repeat === "daily") return !work || iso === todo.date || !isWeekendOrHoliday(iso);
-  if (work && repeat === "weekly" && iso !== todo.date && !isWeekend(todo.date) && isHoliday(iso)) return false;
+  if (repeat === "daily") return !work || iso === todo.date || !isNonWorkingDay(iso);
+  if (work && repeat === "weekly" && iso !== todo.date && !isWeekend(todo.date) && (isHoliday(iso) || isUserOffDay(iso))) {
+    return false;
+  }
   // 평일 반복: 토·일요일과 공휴일·대체공휴일에는 발생하지 않음
   // (사용자가 직접 고른 시작일은 휴무일이어도 그대로 표시)
   if (repeat === "weekdays") return iso === todo.date || !isWeekendOrHoliday(iso);

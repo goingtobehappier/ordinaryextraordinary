@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDays, CalendarRange, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
+import { CalendarDays, CalendarOff, CalendarRange, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/todoDetails";
 import { DETAIL_REMOTE_EVENT, type RemoteDetail } from "@/hooks/useRealtimeSync";
-import { isTodoDeleted, useCockpit } from "@/store/cockpit";
+import { DEFAULT_TAG, isTodoDeleted, useCockpit } from "@/store/cockpit";
 import { useDebouncedCallback } from "@/hooks/useDebouncedCallback";
 import {
   addDays,
@@ -20,6 +20,8 @@ import {
   timedOn,
   isMultiDay,
   shortMonthDay,
+  OFF_DAY_TAG,
+  isOffDayMarker,
 } from "@/lib/date";
 import { REPEAT_LABEL, REPEATS, type Repeat, type Subtask, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
@@ -252,6 +254,15 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     else if (t !== todo.title) void updateTodo(todo.id, { title: t });
   }
 
+  /** '휴일' 지정 토글: 2차 태그에 '휴일'을 넣고 빼는 것과 같음 (종일 일정일 때만 효과) */
+  function toggleOffDay() {
+    const tags = todo.tags.includes(OFF_DAY_TAG)
+      ? todo.tags.filter((t) => t !== OFF_DAY_TAG)
+      : [...todo.tags.filter((t) => t !== DEFAULT_TAG), OFF_DAY_TAG];
+    setTagsRaw(tags.join(", "));
+    void updateTodo(todo.id, { tags });
+  }
+
   function commitTags() {
     const tags = parseTags(tagsRaw);
     setTagsRaw(tags.join(", "));
@@ -460,6 +471,27 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
               <CalendarRange className="size-3" aria-hidden />
               종일
             </button>
+            {/* 휴일: 종일 일정인 날짜(기간·반복 회차 포함)에는 '업무' 일정이 생성·표시·알림되지 않음 */}
+            {todo.is_all_day && (
+              <button
+                type="button"
+                aria-pressed={isOffDayMarker(todo)}
+                onClick={toggleOffDay}
+                title={
+                  isOffDayMarker(todo)
+                    ? "휴일 해제 ('업무' 일정이 다시 이 날짜에 표시됨)"
+                    : "휴일로 지정: 이 날짜에는 '업무' 일정이 생성·표시·알림되지 않습니다"
+                }
+                className={cn(
+                  "flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 font-medium outline-none transition-colors",
+                  "focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+                  isOffDayMarker(todo) ? "bg-[#c4271d] text-white" : "bg-black/5 text-ink hover:bg-black/10",
+                )}
+              >
+                <CalendarOff className="size-3" aria-hidden />
+                휴일
+              </button>
+            )}
             {!todo.is_all_day && (
               <label
                 className="flex items-center gap-1 rounded-md bg-black/5 px-2 py-0.5"
