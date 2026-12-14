@@ -15,6 +15,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
+import { isHoliday, isWeekendOrHoliday } from "../_shared/holidays.ts";
 
 /** 앱(TaskReminders)과 같은 기준 */
 const LEAD_MIN = 5;
@@ -101,9 +102,11 @@ function isDone(t: Todo, iso: string): boolean {
   return t.completed_dates.includes(t.repeat === "none" && !multiDay ? t.date : iso);
 }
 
-/** 평일 기준으로만 생성·노출하는 업무 일정 (1차 태그 고정 슬롯 '업무') */
+/** 영업일(토·일 + 공휴일·대체공휴일 제외) 기준으로만 생성·노출·알림하는 업무 일정 (1차 태그 고정 슬롯 '업무') */
 const WORK_CATEGORY = "업무";
 const isWeekend = (iso: string) => weekdayIndex(iso) >= 5;
+/** 휴무일이 이어질 수 있는 최대 일수 (설·추석 연휴 + 주말 + 대체공휴일 여유) */
+const MAX_OFF_RUN = 14;
 const addDaysUtc = (iso: string, n: number) => {
   const d = utc(iso);
   d.setUTCDate(d.getUTCDate() + n);
@@ -114,23 +117,28 @@ function occursOn(t: Todo, iso: string): boolean {
   if (iso < t.date) return false;
   const work = t.category === WORK_CATEGORY;
   if (t.repeat === "none") {
-    // 업무 기간 일정은 중간 주말 제외 (사용자가 고른 시작일·종료일은 그대로)
+    // 업무 기간 일정은 중간 휴무일(주말·공휴일) 제외 (사용자가 고른 시작일·종료일은 그대로)
     const end = t.end_date && t.end_date > t.date ? t.end_date : t.date;
     if (iso > end) return false;
-    return !work || iso === t.date || iso === end || !isWeekend(iso);
+    return !work || iso === t.date || iso === end || !isWeekendOrHoliday(iso);
   }
   if (t.skipped_dates.includes(iso)) return false;
   if (work && (t.repeat === "monthly" || t.repeat === "quarterly" || t.repeat === "yearly")) {
-    // 주말에 걸린 회차는 다음 월요일로
+    // 휴무일에 걸린 회차는 다음 영업일로
     if (iso === t.date) return true;
-    if (isWeekend(iso)) return false;
+    if (isWeekendOrHoliday(iso)) return false;
     const step = t.repeat === "quarterly" ? 3 : t.repeat === "yearly" ? 12 : 1;
     const hit = (d: string) => d > t.date && occursEveryMonths(t.date, d, step);
     if (hit(iso)) return true;
-    return weekdayIndex(iso) === 0 && (hit(addDaysUtc(iso, -2)) || hit(addDaysUtc(iso, -1)));
+    for (let d = addDaysUtc(iso, -1), i = 0; i < MAX_OFF_RUN && isWeekendOrHoliday(d); d = addDaysUtc(d, -1), i++) {
+      if (hit(d)) return true;
+    }
+    return false;
   }
-  if (t.repeat === "daily") return !work || iso === t.date || !isWeekend(iso);
-  if (t.repeat === "weekdays") return weekdayIndex(iso) < 5;
+  if (t.repeat === "daily") return !work || iso === t.date || !isWeekendOrHoliday(iso);
+  if (work && t.repeat === "weekly" && iso !== t.date && !isWeekend(t.date) && isHoliday(iso)) return false;
+  // 평일 반복: 앱과 같이 휴무일 제외 (시작일은 그대로)
+  if (t.repeat === "weekdays") return iso === t.date || !isWeekendOrHoliday(iso);
   if (t.repeat === "weekly") return weekdayIndex(iso) === weekdayIndex(t.date);
   if (t.repeat === "quarterly") return occursEveryMonths(t.date, iso, 3);
   if (t.repeat === "yearly") return occursEveryMonths(t.date, iso, 12);
