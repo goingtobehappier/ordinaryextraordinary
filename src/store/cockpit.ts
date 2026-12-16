@@ -5,6 +5,7 @@ import { persist, createJSONStorage } from "zustand/middleware";
 import { createClient } from "@/lib/supabase/client";
 import {
   addDays,
+  startOfWeek,
   addMonths,
   daysBetween,
   isAllDaySpan,
@@ -230,9 +231,12 @@ type CockpitState = {
   selectedDate: string;
   /**
    * 상단 7일 스트립의 기준일(첫째 날). 스트립 = weekStart ~ weekStart + 6일.
-   * 기본은 오늘. 선택한 날짜가 스트립 밖으로 나가면 그 날짜가 새 기준일 (저장하지 않음 → 새로고침 시 오늘)
+   * 기본은 오늘이 보이는 7일. 선택한 날짜가 스트립 밖으로 나가면 weekMode 규칙으로 다시 계산
+   * (저장하지 않음 → 새로고침 시 오늘 기준)
    */
   weekStart: string;
+  /** 7일 스트립 표시 기준 (기기에 저장) */
+  weekMode: WeekMode;
   selectedTodoId: string | null;
   activeTags: string[];
   activeCategories: Category[];
@@ -277,8 +281,10 @@ type CockpitState = {
   shiftDate: (days: number) => void;
   /** 7일 스트립을 7일 단위로 이전/다음 (선택 날짜도 같은 칸 위치 그대로 함께 이동) */
   shiftWeek: (weeks: number) => void;
-  /** 오늘로: 선택 날짜·스트립 기준일을 모두 오늘로 */
+  /** 오늘로: 오늘을 선택하고 스트립도 오늘이 보이는 7일로 (표시 기준 유지) */
   goToday: () => void;
+  /** 7일 스트립 표시 기준 전환 (선택 날짜는 그대로, 새 스트립에도 항상 보임) */
+  setWeekMode: (mode: WeekMode) => void;
   selectTodo: (id: string | null) => void;
   toggleTag: (tag: string) => void;
   toggleCategory: (c: Category) => void;
@@ -371,6 +377,11 @@ export const WEEK_WINDOW_DAYS = 7;
 export const inWeekWindow = (start: string, date: string) =>
   date >= start && date <= addDays(start, WEEK_WINDOW_DAYS - 1);
 
+/** 7일 스트립 표시 기준: rolling = 기준일(기본 오늘)부터 7일 / calendar = 기준일이 속한 주 월~일 */
+export type WeekMode = "rolling" | "calendar";
+/** 표시 기준에 따라 date가 보이는 7일의 첫째 날 */
+export const weekStartFor = (mode: WeekMode, date: string) => (mode === "calendar" ? startOfWeek(date) : date);
+
 // ───────────────────────── 캘린더 조회 캐시 ─────────────────────────
 /** 기준 날짜 앞뒤로 미리 불러올 개월 수 */
 const WINDOW_MONTHS = 2;
@@ -443,6 +454,7 @@ export const useCockpit = create<CockpitState>()(
       rev: 0,
       selectedDate: todayISO(),
       weekStart: todayISO(),
+      weekMode: "rolling",
       selectedTodoId: null,
       activeTags: [],
       activeCategories: [],
@@ -471,27 +483,28 @@ export const useCockpit = create<CockpitState>()(
         set((s) => ({ view: "summary", prevView: isFullView(s.view) ? s.prevView : s.view, selectedTodoId: null })),
       closeFullView: () => set((s) => ({ view: s.prevView, selectedTodoId: null })),
       goHome: () =>
-        set({
+        set((s) => ({
           view: "week",
           prevView: "week",
           selectedDate: todayISO(),
-          weekStart: todayISO(),
+          weekStart: weekStartFor(s.weekMode, todayISO()),
           selectedTodoId: null,
           searchQuery: "",
           shortcutsOpen: false,
-        }),
+        })),
       // 시작일이 종료일보다 늦으면 서로 맞춤
       setSearchRange: (range) => set({ searchRange: orderRange(range) }),
       setSummaryRange: (range) => set({ summaryRange: orderRange(range) }),
       bumpRev: () => set((s) => ({ rev: s.rev + 1 })),
       ensureTodo: (todo) =>
         set((s) => (s.todos.some((t) => t.id === todo.id) ? s : { todos: [...s.todos, todo] })),
-      // 스트립 안의 날짜를 고르면 스트립은 그대로, 밖의 날짜(월간·검색·하루 이동 등)를 고르면 그 날짜부터 7일
+      // 스트립 안의 날짜를 고르면 스트립은 그대로, 밖의 날짜(월간·검색·하루 이동 등)를 고르면
+      // 그 날짜부터 7일(오늘부터) 또는 그 날짜가 속한 주(월~일)
       setSelectedDate: (date) =>
         set((s) => ({
           selectedDate: date,
           selectedTodoId: null,
-          weekStart: inWeekWindow(s.weekStart, date) ? s.weekStart : date,
+          weekStart: inWeekWindow(s.weekStart, date) ? s.weekStart : weekStartFor(s.weekMode, date),
         })),
       shiftDate: (days) => get().setSelectedDate(addDays(get().selectedDate, days)),
       shiftWeek: (weeks) =>
@@ -505,8 +518,16 @@ export const useCockpit = create<CockpitState>()(
         })),
       goToday: () => {
         const today = todayISO();
-        set({ selectedDate: today, weekStart: today, selectedTodoId: null });
+        set((s) => ({ selectedDate: today, weekStart: weekStartFor(s.weekMode, today), selectedTodoId: null }));
       },
+      setWeekMode: (mode) =>
+        set((s) => {
+          if (s.weekMode === mode) return s;
+          const today = todayISO();
+          // '오늘부터'로 바꿀 때 선택 날짜가 오늘부터 7일 안이면 오늘 기준, 아니면(다른 주를 보던 중) 선택 날짜 기준
+          const base = mode === "rolling" && inWeekWindow(today, s.selectedDate) ? today : s.selectedDate;
+          return { weekMode: mode, weekStart: weekStartFor(mode, base) };
+        }),
       selectTodo: (id) => set({ selectedTodoId: id }),
       toggleTag: (tag) =>
         set((s) => ({
@@ -1045,6 +1066,7 @@ export const useCockpit = create<CockpitState>()(
       partialize: (s) => ({
         shortcuts: s.shortcuts,
         hideCompleted: s.hideCompleted,
+        weekMode: s.weekMode,
         activeTags: s.activeTags,
         activeCategories: s.activeCategories,
         monthCategories: s.monthCategories,
@@ -1055,9 +1077,12 @@ export const useCockpit = create<CockpitState>()(
       }),
       merge: (persisted, current) => {
         const p = persisted as Partial<CockpitState> | undefined;
+        const weekMode: WeekMode = p?.weekMode === "calendar" ? "calendar" : "rolling";
         return {
           ...current,
           ...p,
+          weekMode,
+          weekStart: weekStartFor(weekMode, current.selectedDate),
           shortcuts: { ...DEFAULT_SHORTCUTS, ...(p?.shortcuts ?? {}) },
         };
       },

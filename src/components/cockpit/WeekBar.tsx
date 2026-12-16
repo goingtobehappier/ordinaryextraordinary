@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, Flag } from "lucide-react";
-import { WEEK_WINDOW_DAYS, useCockpit } from "@/store/cockpit";
+import { WEEK_WINDOW_DAYS, useCockpit, type WeekMode } from "@/store/cockpit";
 import { WEEKDAY_KO, addDays, daysBetween, isDoneOn, isMultiDay, occursOn, parseISODate, shortTime, timeToMinutes, todayISO, timedOn, weekdayIndex } from "@/lib/date";
 import { isTodoDrag, isTodoEndDrag, readTodoDrag, readTodoDragDate, readTodoEndDrag } from "@/lib/dnd";
 import { DEADLINE_SLOT, type Todo } from "@/lib/types";
@@ -57,6 +57,37 @@ export function useDropToDate() {
   };
 }
 
+const WEEK_MODES: { id: WeekMode; label: string; title: string }[] = [
+  { id: "rolling", label: "오늘부터", title: "오늘부터 7일 보기" },
+  { id: "calendar", label: "월~일", title: "월요일부터 일요일까지 한 주 보기" },
+];
+
+/** 7일 스트립 표시 기준 전환 (오늘부터 7일 ↔ 월~일 고정 주간). 설정은 기기에 저장 */
+function WeekModeToggle() {
+  const mode = useCockpit((s) => s.weekMode);
+  const setMode = useCockpit((s) => s.setWeekMode);
+  return (
+    <div role="group" aria-label="주간 표시 기준" className="flex shrink-0 rounded-md bg-black/5 p-0.5">
+      {WEEK_MODES.map(({ id, label, title }) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={mode === id}
+          onClick={() => setMode(id)}
+          title={title}
+          className={cn(
+            "whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium outline-none transition-colors duration-150",
+            "focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+            mode === id ? "bg-white text-ink shadow-sm" : "text-ink-2 hover:text-ink",
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function WeekBar() {
   const styleOf = useCategoryStyle();
   const deadlineLabel = useCategoryLabels()[DEADLINE_SLOT];
@@ -65,6 +96,8 @@ export function WeekBar() {
   const weekStart = useCockpit((s) => s.weekStart);
   const shiftWeek = useCockpit((s) => s.shiftWeek);
   const goToday = useCockpit((s) => s.goToday);
+  const fixedWeek = useCockpit((s) => s.weekMode) === "calendar";
+  const stepLabel = fixedWeek ? "주" : "7일";
   const todos = useCockpit((s) => s.todos);
   const dropToDate = useDropToDate();
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -79,7 +112,7 @@ export function WeekBar() {
   const filtering = filter.length > 0;
   const hideCompleted = useCockpit((s) => s.hideCompleted);
 
-  // 기준일(기본 오늘)부터 연속 7일 — 월~일 고정 주간이 아님
+  // weekStart부터 연속 7일 — 표시 기준(오늘부터 / 월~일)에 맞는 첫째 날은 스토어가 계산
   const days = Array.from({ length: WEEK_WINDOW_DAYS }, (_, i) => addDays(weekStart, i));
   const today = todayISO();
   const first = parseISODate(days[0]);
@@ -100,21 +133,22 @@ export function WeekBar() {
 
   return (
     <GlassPanel className="relative z-20 flex min-w-0 shrink-0 flex-col gap-3 px-2.5 pb-3 pt-3 sm:px-4 sm:pb-4">
-      {/* 월 · 주 이동 · 오늘 · 1차 태그 필터 (좁은 화면에서는 줄바꿈) */}
+      {/* 월 · 주 이동 · 오늘 · 표시 기준 · 1차 태그 필터 (좁은 화면에서는 줄바꿈) */}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 pl-1 text-xs">
         <span className="shrink-0 whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em]">{rangeTitle}</span>
-        {/* 7일 단위 이동 (하루 이동은 단축키 Alt+←/→ — 스트립 밖으로 나가면 그 날짜부터 7일) */}
+        {/* 7일 단위 이동 (하루 이동은 단축키 Alt+←/→ — 스트립 밖으로 나가면 표시 기준에 맞춰 새 7일) */}
         <div className="flex shrink-0 items-center">
-          <GlassButton className="px-1.5 py-1" onClick={() => shiftWeek(-1)} aria-label="이전 7일" title="이전 7일">
+          <GlassButton className="px-1.5 py-1" onClick={() => shiftWeek(-1)} aria-label={`이전 ${stepLabel}`} title={`이전 ${stepLabel}`}>
             <ChevronLeft className="size-4" />
           </GlassButton>
-          <GlassButton className="px-1.5 py-1" onClick={() => shiftWeek(1)} aria-label="다음 7일" title="다음 7일">
+          <GlassButton className="px-1.5 py-1" onClick={() => shiftWeek(1)} aria-label={`다음 ${stepLabel}`} title={`다음 ${stepLabel}`}>
             <ChevronRight className="size-4" />
           </GlassButton>
         </div>
-        <GlassButton className="shrink-0 whitespace-nowrap py-1 text-xs" onClick={goToday} title="오늘부터 7일 보기">
+        <GlassButton className="shrink-0 whitespace-nowrap py-1 text-xs" onClick={goToday} title={fixedWeek ? "오늘이 있는 주 보기" : "오늘부터 7일 보기"}>
           오늘
         </GlassButton>
+        <WeekModeToggle />
 
         {/* 1차 태그 필터 — 남는 폭을 쓰고, 좁은 화면에서는 아랫줄 전체 폭 + 가로 스크롤 */}
         <span aria-hidden className="mx-1 hidden h-4 w-px shrink-0 bg-black/10 sm:block" />

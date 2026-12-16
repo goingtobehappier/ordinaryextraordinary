@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { CircleAlert, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { isFullView, useCockpit, type ShortcutAction } from "@/store/cockpit";
+import { isFullView, useCockpit, weekStartFor, type ShortcutAction } from "@/store/cockpit";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { isMobileNow, useIsDesktop, useIsMobile } from "@/hooks/useIsMobile";
@@ -103,7 +103,7 @@ function focusById(id: string) {
 
 /** 이전 사용자의 데이터를 화면·메모리에서 비움 */
 function clearUserData(userId: string | null) {
-  useCockpit.setState({
+  useCockpit.setState((s) => ({
     userId,
     todos: [],
     overdue: [],
@@ -112,8 +112,8 @@ function clearUserData(userId: string | null) {
     loadedRange: null,
     selectedTodoId: null,
     selectedDate: todayISO(),
-    weekStart: todayISO(),
-  });
+    weekStart: weekStartFor(s.weekMode, todayISO()),
+  }));
   useAllDay.getState().reset();
   useCategories.getState().reset();
 }
@@ -196,7 +196,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       const grid = monthGrid(selectedDate);
       return [grid[0], grid[grid.length - 1]];
     }
-    // 일간·주간: 상단 7일 스트립(기준일 ~ +6일). 선택 날짜는 항상 스트립 안이지만 안전하게 함께 포함
+    // 일간·주간: 상단 7일 스트립(첫째 날 ~ +6일). 선택 날짜는 항상 스트립 안이지만 안전하게 함께 포함
     const end = addDays(weekStart, 6);
     return [selectedDate < weekStart ? selectedDate : weekStart, selectedDate > end ? selectedDate : end];
   }, [monthRange, selectedDate, weekStart]);
