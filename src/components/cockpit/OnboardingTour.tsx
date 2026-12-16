@@ -9,7 +9,7 @@ import { isOnboardingDone, markOnboardingDone, useOnboarding } from "@/store/onb
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { formatCombo } from "@/hooks/useHotkeys";
 import { GlassButton, Kbd } from "@/components/ui/Glass";
-import { OEBuddy } from "@/components/ui/OEBuddy";
+import { SeasonalBuddy } from "@/components/ui/SeasonalBuddy";
 
 /**
  * 첫 접속 온보딩: 환영 모달 → 5단계 스포트라이트 투어.
@@ -224,7 +224,7 @@ function WelcomeModal({ userId }: { userId: string }) {
         onKeyDown={trapTab}
         className="w-full max-w-[360px] rounded-[8px] border border-white/60 bg-white px-6 pb-5 pt-6 text-center shadow-2xl"
       >
-        <OEBuddy variant="full" size={88} priority className="mx-auto drop-shadow-[0_2px_3px_rgb(0_83_79/0.2)]" />
+        <SeasonalBuddy size={88} priority className="mx-auto mt-2" imageClassName="drop-shadow-[0_2px_3px_rgb(0_83_79/0.2)]" />
         <h2 id="oe-welcome-title" className="mt-4 text-[17px] font-semibold tracking-[-0.01em] text-ink">
           튜토리얼을 보시겠습니까?
         </h2>

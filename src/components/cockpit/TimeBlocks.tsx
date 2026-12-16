@@ -16,13 +16,13 @@ import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { AlarmToggle } from "./AlarmToggle";
 import { allDayChipStyle, allDayItemTooltip, useAllDayItemsByDate } from "./AllDayBanner";
 
-/** 표시 범위: 09:00 ~ 20:00 (11칸). 범위 밖 일정은 가장자리에 붙여 표시 */
+/** 표시 범위: 09:00 ~ 22:00 (13칸). 범위 밖 일정은 가장자리에 붙여 표시 */
 const DAY_START = 9 * 60;
-const DAY_END = 20 * 60;
+const DAY_END = 22 * 60;
 /** 저장값 23:59 = 하루의 끝 */
 const FULL_DAY_END = 24 * 60;
 const HOURS = (DAY_END - DAY_START) / 60;
-/** 한 시간 칸 높이: 타임블록 영역 높이에 맞춰 11칸이 스크롤 없이 들어가도록 계산 (너무 좁으면 스크롤) */
+/** 한 시간 칸 높이: 타임블록 영역 높이에 맞춰 13칸이 스크롤 없이 들어가도록 계산 (너무 좁으면 스크롤) */
 const MIN_HOUR_PX = 30;
 const MAX_HOUR_PX = 64;
 const DEFAULT_HOUR_PX = 44;
@@ -152,7 +152,7 @@ export function TimeBlocks({
   const [pendingDelete, setPendingDelete] = useState<Todo | null>(null);
   const [hourPx, setHourPx] = useState(DEFAULT_HOUR_PX);
 
-  // 영역 높이에 맞춰 시간 칸 높이를 다시 계산 → 09:00~20:00 전체가 한 화면에
+  // 영역 높이에 맞춰 시간 칸 높이를 다시 계산 → 09:00~22:00 전체가 한 화면에
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -443,7 +443,7 @@ export function TimeBlocks({
           if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropAt(null);
         }}
         onDrop={onDrop}
-        // 상하 여백(GRID_PAD_Y): 라벨이 구분선 중앙에 걸치므로 09:00·20:00 라벨이 잘리지 않게 확보
+        // 상하 여백(GRID_PAD_Y): 라벨이 구분선 중앙에 걸치므로 09:00·22:00 라벨이 잘리지 않게 확보
         className={cn("relative min-h-0 flex-1 overflow-y-auto px-3 scroll-thin", drag && "select-none")}
         style={{ paddingTop: GRID_PAD_Y, paddingBottom: GRID_PAD_Y }}
       >
@@ -462,7 +462,7 @@ export function TimeBlocks({
               <span className="absolute inset-y-0 left-12 right-0 border-t border-black/[0.06] transition-colors group-hover:bg-apple-blue/[0.04]" />
             </button>
           ))}
-          {/* 마지막 경계: 20:00 구분선 + 라벨 */}
+          {/* 마지막 경계: 22:00 구분선 + 라벨 */}
           <div className="pointer-events-none absolute inset-x-0" style={{ top: scale.offsets[hours.length] }} aria-hidden>
             <HourLabel minutes={DAY_END} />
             <span className="absolute left-12 right-0 top-0 border-t border-black/[0.06]" />

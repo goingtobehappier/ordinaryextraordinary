@@ -3,8 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, type AnimationEvent } from "react";
 
 import { cn } from "@/lib/cn";
-import { OEBuddy } from "@/components/ui/OEBuddy";
-import { SantaHat, useSantaSeason } from "@/components/ui/SantaHat";
+import { SeasonalBuddy } from "@/components/ui/SeasonalBuddy";
 import { ASSISTANT_NAME, useAssistant } from "@/store/assistant";
 
 /** 대화창 헤더의 닫기 버튼이 닫은 뒤 포커스를 돌려줄 대상 */
@@ -91,12 +90,11 @@ function bumpHopCount() {
  * 모양: 바탕 없이 3D 캐릭터만 떠 있음(투명 56×56 클릭 영역). "쿵, 쿵" 뛰는 모션(globals.css oe-hop)은
  * 하루 최대 3사이클만 재생 — 횟수는 localStorage(날짜·횟수)에 남아 새로고침해도 유지되고, 다 쓰면 제자리에 멈춤.
  * 마우스를 올리거나 포커스하면 멈춤. 움직임 줄이기 설정이면 정지. 호버·클릭 반응은 제한과 무관하게 동작.
- * 12월 1~25일(로컬 날짜)에는 머리에 산타모자를 씀.
+ * 달마다 시즌 소품이 바뀜 (정의: components/ui/seasonThemes.tsx).
  */
 export function FloatingAssistant() {
   const open = useAssistant((s) => s.open);
   const setOpen = useAssistant((s) => s.setOpen);
-  const santa = useSantaSeason();
   const wrapRef = useRef<HTMLDivElement>(null);
 
   // 캐릭터가 보이게 될 때마다 오늘 남은 횟수만큼만 반복하도록 설정 (서버 렌더에는 모션 없음 → 첫 재생부터 셈)
@@ -146,11 +144,7 @@ export function FloatingAssistant() {
       >
         <span className="relative flex items-end justify-center transition-transform duration-100 group-hover:scale-[1.04] group-active:scale-[0.92]">
           {/* 투명 배경 PNG. 흰 메모 바탕·글씨 위에서도 형태가 또렷하도록 부드러운 drop-shadow */}
-          <OEBuddy variant="full" size={52} priority className="drop-shadow-[0_2px_3px_rgb(0_83_79/0.28)]" />
-          {/* 크리스마스 시즌 산타모자: 털 테두리가 정수리에 걸치고 안경(위에서 약 10px)은 가리지 않음 */}
-          {santa && (
-            <SantaHat className="absolute -top-[17px] left-[8px] w-[34px] origin-[50%_78%] -rotate-[10deg] drop-shadow-[0_1px_1.5px_rgb(0_0_0/0.18)]" />
-          )}
+          <SeasonalBuddy size={52} priority imageClassName="drop-shadow-[0_2px_3px_rgb(0_83_79/0.28)]" />
         </span>
       </button>
     </div>
