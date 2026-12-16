@@ -7,6 +7,7 @@ import { useLunch } from "@/store/lunch";
 import { useAllDay, coversDate } from "@/store/allDay";
 import { clockLabel, isDoneOn, isMultiDay, minutesToTime, occursOn, rangeLabel, timeToMinutes, todayISO, weekdayIndex, timedOn } from "@/lib/date";
 import { getKoreanHoliday } from "@/lib/holidays";
+import { buildTimeScale, nextStart } from "@/lib/timeScale";
 import { isTodoDrag, readTodoDrag, readTodoDragDate } from "@/lib/dnd";
 import { type Todo } from "@/lib/types";
 import { useCategoryStyle } from "@/store/categories";
@@ -30,6 +31,18 @@ const GRID_PAD_Y = 8;
 const SNAP = 15; // 분 단위 스냅
 const DEFAULT_DURATION = 60; // 새로 배치 시 기본 1시간
 const EDGE_PX = 6; // 위/아래 가장자리 리사이즈 영역
+/** 짧은 블록에서는 가운데를 이동·클릭용으로 남기도록 가장자리 영역을 줄임 */
+const edgeOf = (height: number) => Math.min(EDGE_PX, height / 4);
+/** 블록 사이 세로 간격 */
+const BLOCK_GAP = 2;
+/** 한 줄(11px 글자, 줄 높이 14px)이 잘리지 않는 최소 블록 높이 */
+const MIN_BLOCK_PX = 16;
+const MIN_PITCH_PX = MIN_BLOCK_PX + BLOCK_GAP;
+/** 촘촘한 시간 칸을 늘리는 상한: 5분 간격까지 최소 높이 보장 (더 짧으면 블록을 줄여서라도 포개지 않음) */
+const MAX_STRETCHED_HOUR_PX = MIN_PITCH_PX * 12;
+/** 이보다 낮으면 여백 없는 한 줄 배치 / 이 이상이면 시간까지 두 줄 */
+const COMPACT_BELOW_PX = 22;
+const TWO_LINE_PX = 36;
 
 /** 매일 기본 표시되는 점심시간. 업무 블록과 겹쳐도 이 자리에 고정 */
 export const LUNCH = { start: 11 * 60 + 30, end: 13 * 60, label: "점심시간" };
@@ -48,9 +61,11 @@ function spanOf(t: Todo): { s: number; e: number } | null {
   return { s, e: e !== null && e > s ? e : Math.min(s + DEFAULT_DURATION, FULL_DAY_END) };
 }
 
-/** 화면에 그려지는 범위로 맞춤 */
+/** 화면에 그려지는 범위로 맞춤. 범위를 완전히 벗어난 일정만 가장자리에 붙이고, 안쪽의 짧은 일정은 길이를 그대로 유지 */
 function clampSpan<T extends { s: number; e: number }>(it: T): T {
-  return { ...it, s: clamp(it.s, DAY_START, DAY_END - SNAP), e: clamp(it.e, DAY_START + SNAP, DAY_END) };
+  if (it.e <= DAY_START) return { ...it, s: DAY_START, e: DAY_START + SNAP };
+  if (it.s >= DAY_END) return { ...it, s: DAY_END - SNAP, e: DAY_END };
+  return { ...it, s: Math.max(it.s, DAY_START), e: Math.min(it.e, DAY_END) };
 }
 
 /** s·e: 화면 범위로 맞춘 값 / realS·realE: 실제 시각 (라벨용) */
@@ -136,7 +151,6 @@ export function TimeBlocks({
   const [dropAt, setDropAt] = useState<number | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Todo | null>(null);
   const [hourPx, setHourPx] = useState(DEFAULT_HOUR_PX);
-  const minToPx = (m: number) => ((m - DAY_START) / 60) * hourPx;
 
   // 영역 높이에 맞춰 시간 칸 높이를 다시 계산 → 09:00~20:00 전체가 한 화면에
   useEffect(() => {
@@ -164,9 +178,8 @@ export function TimeBlocks({
     return () => clearInterval(id);
   }, []);
 
-  const blocks = useMemo(() => {
+  const slots = useMemo(() => {
     const items: Slot[] = todos.flatMap((t) => {
-      if (drag && drag.id === t.id) return [{ key: t.id, todo: t, s: drag.s, e: drag.e, realS: drag.s, realE: drag.e }];
       const span = spanOf(t);
       return span ? [{ key: t.id, todo: t, ...span, realS: span.s, realE: span.e }] : [];
     });
@@ -174,8 +187,32 @@ export function TimeBlocks({
     if (!lunchHidden) {
       items.push({ key: LUNCH_KEY, todo: null, s: LUNCH.start, e: LUNCH.end, realS: LUNCH.start, realE: LUNCH.end });
     }
-    return layoutBlocks(items);
-  }, [todos, drag, lunchHidden]);
+    return items;
+  }, [todos, lunchHidden]);
+
+  const blocks = useMemo(
+    () =>
+      layoutBlocks(
+        drag ? slots.map((b) => (b.key === drag.id ? { ...b, s: drag.s, e: drag.e, realS: drag.s, realE: drag.e } : b)) : slots,
+      ),
+    [slots, drag],
+  );
+
+  // 시간축은 저장된 시각으로만 계산 → 드래그하는 동안 눈금이 움직이지 않음
+  const scale = useMemo(
+    () =>
+      buildTimeScale({
+        blocks: slots.map(clampSpan),
+        dayStart: DAY_START,
+        dayEnd: DAY_END,
+        hourPx,
+        minPitchPx: MIN_PITCH_PX,
+        maxHourPx: MAX_STRETCHED_HOUR_PX,
+      }),
+    [slots, hourPx],
+  );
+  const minToPx = scale.toPx;
+  const restingBlocks = drag ? blocks.filter((b) => b.key !== drag.id) : blocks;
 
   async function toggleLunch(skip: boolean) {
     const err = await (skip ? skipLunch(date) : restoreLunch(date));
@@ -199,7 +236,7 @@ export function TimeBlocks({
   /** 화면 좌표 → 타임라인 분 */
   function minuteAt(clientY: number) {
     const rect = gridRef.current!.getBoundingClientRect();
-    return DAY_START + ((clientY - rect.top) / hourPx) * 60;
+    return scale.toMinute(clientY - rect.top);
   }
 
   /** 시간 변경 저장: 단일 일정은 같은 id를 UPDATE, 반복 일정은 범위 선택 창 (취소하면 원래 자리) */
@@ -245,7 +282,8 @@ export function TimeBlocks({
     if (e.button !== 0 || !b.todo) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const y = e.clientY - rect.top;
-    const mode = y < EDGE_PX ? "top" : rect.height - y < EDGE_PX ? "bottom" : "move";
+    const edge = edgeOf(rect.height);
+    const mode = y < edge ? "top" : rect.height - y < edge ? "bottom" : "move";
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({
       id: b.todo.id,
@@ -270,16 +308,20 @@ export function TimeBlocks({
     else if (e.clientY > r.bottom - 36) scroller.scrollTop += 12;
 
     const dy = e.clientY - drag.startY + (scroller.scrollTop - drag.startScroll);
-    const delta = snap((dy / hourPx) * 60);
+    // 칸마다 높이가 다를 수 있으므로 잡은 쪽 끝의 화면 위치를 옮긴 뒤 분으로 환산
+    const anchor = drag.mode === "bottom" ? drag.origE : drag.origS;
+    const delta = snap(scale.toMinute(minToPx(anchor) + dy) - anchor);
     const dur = drag.origE - drag.origS;
+    // 15분보다 짧은 일정은 원래 길이까지 허용 (가장자리를 살짝 건드려도 15분으로 늘어나지 않게)
+    const minDur = Math.min(SNAP, dur);
     let { s, e: end } = drag;
     if (drag.mode === "move") {
       s = clamp(drag.origS + delta, DAY_START, DAY_END - dur);
       end = s + dur;
     } else if (drag.mode === "top") {
-      s = clamp(drag.origS + delta, DAY_START, drag.origE - SNAP);
+      s = clamp(drag.origS + delta, DAY_START, drag.origE - minDur);
     } else {
-      end = clamp(drag.origE + delta, drag.origS + SNAP, DAY_END);
+      end = clamp(drag.origE + delta, drag.origS + minDur, DAY_END);
     }
     const moved = drag.moved || Math.abs(dy) > 3;
     if (s !== drag.s || end !== drag.e || moved !== drag.moved) setDrag({ ...drag, s, e: end, moved });
@@ -307,7 +349,7 @@ export function TimeBlocks({
       // ↑/↓: 15분 이동, Shift+↑/↓: 길이 조절
       e.preventDefault();
       const d = e.key === "ArrowUp" ? -SNAP : SNAP;
-      if (e.shiftKey) commit(b.todo, b.s, clamp(b.e + d, b.s + SNAP, DAY_END));
+      if (e.shiftKey) commit(b.todo, b.s, clamp(b.e + d, b.s + Math.min(SNAP, b.e - b.s), DAY_END));
       else {
         const s = clamp(b.s + d, DAY_START, DAY_END - (b.e - b.s));
         commit(b.todo, s, s + (b.e - b.s));
@@ -405,7 +447,7 @@ export function TimeBlocks({
         className={cn("relative min-h-0 flex-1 overflow-y-auto px-3 scroll-thin", drag && "select-none")}
         style={{ paddingTop: GRID_PAD_Y, paddingBottom: GRID_PAD_Y }}
       >
-        <div ref={gridRef} className="relative" style={{ height: hours.length * hourPx }}>
+        <div ref={gridRef} className="relative" style={{ height: scale.offsets[hours.length] }}>
           {hours.map((h, i) => (
             <button
               key={h}
@@ -413,7 +455,7 @@ export function TimeBlocks({
               onClick={() => onPickSlot(clockLabel(h * 60))}
               data-deselect
               className="group absolute inset-x-0 block text-left"
-              style={{ top: i * hourPx, height: hourPx }}
+              style={{ top: scale.offsets[i], height: scale.offsets[i + 1] - scale.offsets[i] }}
               title={`${clockLabel(h * 60)}에 할 일 추가`}
             >
               <HourLabel minutes={h * 60} />
@@ -421,7 +463,7 @@ export function TimeBlocks({
             </button>
           ))}
           {/* 마지막 경계: 20:00 구분선 + 라벨 */}
-          <div className="pointer-events-none absolute inset-x-0" style={{ top: hours.length * hourPx }} aria-hidden>
+          <div className="pointer-events-none absolute inset-x-0" style={{ top: scale.offsets[hours.length] }} aria-hidden>
             <HourLabel minutes={DAY_END} />
             <span className="absolute left-12 right-0 top-0 border-t border-black/[0.06]" />
           </div>
@@ -431,18 +473,23 @@ export function TimeBlocks({
             {dropAt !== null && (
               <div
                 className="absolute inset-x-0 z-20 rounded-md border-2 border-dashed border-apple-blue/60 bg-apple-blue/10 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-apple-blue"
-                style={{ top: minToPx(dropAt), height: (DEFAULT_DURATION / 60) * hourPx }}
+                style={{ top: minToPx(dropAt), height: minToPx(dropAt + DEFAULT_DURATION) - minToPx(dropAt) }}
               >
                 {clockLabel(dropAt)}–{clockLabel(dropAt + DEFAULT_DURATION)}
               </div>
             )}
 
             {blocks.map((b) => {
-              const height = minToPx(b.e) - minToPx(b.s);
+              // 높이 = 실제 길이. 짧으면 한 줄 높이까지 키우되 다음 블록 시작을 넘지 않음 (끄는 중인 블록은 위에 떠 있으므로 제외)
+              const top = minToPx(b.s);
+              const room = b.key === drag?.id ? Infinity : minToPx(nextStart(b, restingBlocks, DAY_END)) - top - BLOCK_GAP;
+              const height = Math.max(minToPx(b.e) - top - BLOCK_GAP, Math.min(MIN_BLOCK_PX, room), 1);
+              const compact = height < COMPACT_BELOW_PX;
+              const edge = edgeOf(height);
               // 겹치는 항목은 좌우로 나눠 배치 (점심시간 포함) → 서로 가리지 않고 각각 클릭·드래그 가능
               const position = {
-                top: minToPx(b.s) + 1,
-                height: Math.max(height - 2, 18),
+                top: top + BLOCK_GAP / 2,
+                height,
                 left: `calc(${(b.col / b.cols) * 100}% + 2px)`,
                 width: `calc(${100 / b.cols}% - 4px)`,
               };
@@ -499,14 +546,16 @@ export function TimeBlocks({
                   role="button"
                   tabIndex={0}
                   aria-label={`${todo.title} ${clockLabel(b.realS)}–${clockLabel(b.realE)} · 드래그로 이동, 가장자리로 길이 조절`}
+                  title={compact ? `${todo.title}\n${clockLabel(b.realS)}–${clockLabel(b.realE)}` : undefined}
                   onPointerDown={(e) => onBlockPointerDown(e, b)}
                   onPointerMove={onBlockPointerMove}
                   onPointerUp={onBlockPointerUp}
                   onPointerCancel={() => setDrag(null)}
                   onKeyDown={(e) => onBlockKeyDown(e, b)}
                   className={cn(
-                    "group pointer-events-auto absolute touch-none overflow-hidden rounded-md border-l-[3px] px-2 py-0.5 text-left outline-none",
+                    "group pointer-events-auto absolute touch-none overflow-hidden border-l-[3px] px-2 text-left outline-none",
                     "transition-[box-shadow,background-color] duration-150 hover:shadow-md focus-visible:ring-2 focus-visible:ring-apple-blue/50",
+                    compact ? "flex items-center rounded-[4px]" : "rounded-md py-0.5",
                     active ? "z-30 cursor-grabbing shadow-lg" : "z-20 cursor-grab",
                     done ? "border-apple-mint bg-apple-mint/15 text-[#00857f]" : styleOf(todo.category).block,
                     selected && "ring-2 ring-apple-blue/60 shadow-md",
@@ -514,9 +563,12 @@ export function TimeBlocks({
                   style={position}
                 >
                   {/* 리사이즈 핸들 */}
-                  <span className="absolute inset-x-0 top-0 h-[6px] cursor-ns-resize" />
-                  <span className="absolute inset-x-0 bottom-0 flex h-[6px] cursor-ns-resize justify-center">
-                    <span className="mt-0.5 h-[3px] w-6 rounded-full bg-current opacity-0 transition-opacity group-hover:opacity-40" />
+                  <span className="absolute inset-x-0 top-0 cursor-ns-resize" style={{ height: edge }} />
+                  <span className="absolute inset-x-0 bottom-0 flex cursor-ns-resize justify-center" style={{ height: edge }}>
+                    {/* 짧은 블록에서는 글자를 가리므로 손잡이 표시 생략 (커서로 안내) */}
+                    {!compact && (
+                      <span className="mt-0.5 h-[3px] w-6 rounded-full bg-current opacity-0 transition-opacity group-hover:opacity-40" />
+                    )}
                   </span>
 
                   {/* 과업 삭제 (드래그 시작과 분리하기 위해 포인터 이벤트 전파 차단) */}
@@ -531,7 +583,8 @@ export function TimeBlocks({
                       aria-label={`${todo.title} 과업 삭제`}
                       title="과업 삭제 (Delete)"
                       className={cn(
-                        "absolute right-1 top-0.5 z-10 flex size-5 cursor-pointer items-center justify-center rounded-md bg-white/80 text-ink-2 shadow-sm outline-none",
+                        "absolute right-1 z-10 flex cursor-pointer items-center justify-center bg-white/80 text-ink-2 shadow-sm outline-none",
+                        compact ? "inset-y-px w-5 rounded-[3px]" : "top-0.5 size-5 rounded-md",
                         "opacity-0 transition-[opacity,background-color,color] duration-150 group-hover:opacity-100 group-focus-within:opacity-100",
                         "[@media(hover:none)]:opacity-100",
                         "hover:bg-[#ff3b30] hover:text-white focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[#ff3b30]/50",
@@ -553,23 +606,34 @@ export function TimeBlocks({
                       }}
                       aria-label={done ? `${todo.title} 완료 취소` : `${todo.title} 완료`}
                       aria-pressed={done}
-                      className="absolute left-0 top-0 z-10 flex h-full max-h-9 w-8 items-start justify-center pt-1 outline-none"
+                      className={cn(
+                        "absolute left-0 top-0 z-10 flex h-full max-h-9 w-8 justify-center outline-none",
+                        compact ? "items-center" : "items-start pt-1",
+                      )}
                     >
                       <span
                         className={cn(
-                          "flex size-4 items-center justify-center rounded-full border-[1.5px] bg-white/70",
+                          "flex items-center justify-center rounded-full border-[1.5px] bg-white/70",
+                          compact ? "size-3" : "size-4",
                           done ? "border-apple-mint bg-apple-mint" : "border-current opacity-70",
                         )}
                       >
-                        <Check className={cn("size-3 text-white", !done && "opacity-0")} strokeWidth={3} />
+                        <Check className={cn(compact ? "size-2" : "size-3", "text-white", !done && "opacity-0")} strokeWidth={3} />
                       </span>
                     </button>
                   )}
-                  <div className={cn("truncate pr-5 text-xs font-semibold leading-snug", showCheck && "pl-5", done && "line-through")}>
+                  <div
+                    className={cn(
+                      "min-w-0 truncate pr-5 font-semibold",
+                      compact ? "text-[11px] leading-[14px]" : "text-xs leading-snug",
+                      showCheck && "pl-5",
+                      done && "line-through",
+                    )}
+                  >
                     <span className="mr-1 opacity-70">[{todo.category}]</span>
                     {todo.title}
                   </div>
-                  {height > 32 && (
+                  {height >= TWO_LINE_PX && (
                     <div className={cn("truncate text-[11px] leading-snug tabular-nums opacity-80", showCheck && "pl-5")}>
                       {clockLabel(b.realS)}–{clockLabel(b.realE)}
                       {active && ` · ${b.e - b.s}분`}
