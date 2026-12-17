@@ -79,7 +79,7 @@ export function SearchBar() {
 
   return (
     // 모바일: 헤더 아랫줄 전체 폭 / 태블릿 이상: 남는 공간을 채우되 최대 440px
-    <div ref={wrapRef} className="relative order-last w-full min-w-0 basis-full md:order-none md:max-w-[440px] md:flex-1 md:basis-auto">
+    <div ref={wrapRef} className="relative order-last w-full min-w-0 basis-full md:order-none md:max-w-[440px] md:flex-1 md:basis-auto lite:order-none lite:w-auto lite:flex-1 lite:basis-0">
       <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-2" />
       <input
         id={SEARCH_INPUT_ID}
@@ -112,7 +112,7 @@ export function SearchBar() {
           }
         }}
         placeholder="할 일 · #태그 검색 (Enter: 전체 결과)"
-        className="h-10 w-full rounded-md border border-black/5 bg-black/[0.04] pl-9 pr-20 text-sm outline-none transition-[background-color,box-shadow] placeholder:text-ink-2/70 focus:bg-white/90 focus:ring-2 focus:ring-apple-blue/40"
+        className="h-10 w-full rounded-md border border-black/5 bg-black/[0.04] pl-9 pr-20 text-sm outline-none transition-[background-color,box-shadow] placeholder:text-ink-2/70 focus:bg-white/90 focus:ring-2 focus:ring-apple-blue/40 lite:h-8 lite:truncate lite:pr-8 lite:lg:pr-20"
         autoComplete="off"
       />
       <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
@@ -125,12 +125,16 @@ export function SearchBar() {
             <X className="size-3.5" />
           </button>
         ) : (
-          formatCombo(combo).map((k) => <Kbd key={k}>{k}</Kbd>)
+          <span className="flex gap-1 lite:max-lg:hidden">
+            {formatCombo(combo).map((k) => (
+              <Kbd key={k}>{k}</Kbd>
+            ))}
+          </span>
         )}
       </div>
 
       {open && term && !inSearchView && (
-        <div className="absolute left-0 right-0 top-12 overflow-hidden rounded-lg border border-white/40 bg-white/90 p-1.5 shadow-2xl backdrop-blur-xl">
+        <div className="absolute left-0 right-0 top-12 lite:top-10 lite:max-md:fixed lite:max-md:inset-x-2 lite:max-md:top-14 lite:bg-white overflow-hidden rounded-lg border border-white/40 bg-white/90 p-1.5 shadow-2xl backdrop-blur-xl">
           {loading && results.length === 0 ? (
             <div className="flex items-center gap-2 px-3 py-3 text-sm text-ink-2">
               <Loader2 className="size-4 animate-spin" /> 검색 중…

@@ -10,6 +10,7 @@ import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { isMobileNow, useIsDesktop, useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/cn";
 import { useAssistant } from "@/store/assistant";
+import { useLite } from "@/store/lite";
 import { AssistantChat } from "./AssistantChat";
 import { MobileManagerScreen, MobileTabBar } from "./MobileTabBar";
 import { MobileMonthScreen } from "./MobileMonthScreen";
@@ -177,6 +178,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   const categoryEditorOpen = useCategories((s) => s.editorOpen);
   const isMobile = useIsMobile();
   const isDesktop = useIsDesktop();
+  const lite = useLite();
   const mobileTab = useAssistant((s) => s.mobileTab);
   // PC·태블릿: 우측 메모 패널 ↔ O.E. Buddy 교체 / 모바일: 하단 탭으로 전환
   const assistantOpen = useAssistant((s) => s.open) && !isMobile;
@@ -262,7 +264,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   useRealtimeSync(user.id);
 
   /** 월간 우측 열(데스크톱): 과업 리스트 ↔ 메모 높이 비율 */
-  const { bindContainer: monthSplitContainer, ...monthSplit } = useVerticalSplit({ storageKey: "oe.split.month-side", minTop: 100, minBottom: 100, handleSize: 20 });
+  const { bindContainer: monthSplitContainer, ...monthSplit } = useVerticalSplit({ storageKey: "oe.split.month-side", minTop: 100, minBottom: 100, handleSize: lite ? 10 : 20 });
   /** 월간 우측(태블릿): 과업 리스트 ↔ 메모 너비 비율 */
   const { bindContainer: monthColsContainer, ...monthCols } = useHorizontalSplit({ storageKey: "oe.split.month-side-cols", minStart: 240, minEnd: 240, handleSize: 16 });
   const bindMonthContainer = useCallback(
@@ -278,7 +280,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
     defaultRatio: 0.7,
     minStart: 560,
     minEnd: 300,
-    handleSize: 20,
+    handleSize: lite ? 10 : 20,
   });
   const detailOpen = !!selectedTodoId && !isFullView(view);
   /** 데스크톱: 상세 패널이 메모 작성 영역 자리를 같은 크기로 대신 씀 */
@@ -309,13 +311,16 @@ function CockpitApp({ user }: { user: CockpitUser }) {
     );
 
   return (
-    <>
+    // contents: 레이아웃에는 영향 없이 lite: 스타일의 기준점만 제공
+    <div className="contents" data-lite={lite || undefined}>
     {/* 데스크톱(lg+): 한 화면 고정 2열 / 태블릿·모바일: 상하 1열로 쌓고 페이지 스크롤
         모바일: 하단 탭 바만큼, 태블릿: 우측 하단 O.E. Buddy 버튼만큼 하단 여백
         모바일 O.E. Buddy 탭에서는 숨기기만 함(상태·스크롤 유지) */}
     <div
       className={cn(
         "flex min-h-dvh flex-col gap-3 p-3 pb-[calc(72px+env(safe-area-inset-bottom))] sm:gap-4 sm:p-4 sm:pb-[calc(76px+env(safe-area-inset-bottom))] md:pb-24 lg:h-dvh lg:min-h-[720px] lg:gap-5 lg:p-5 print:block print:h-auto print:min-h-0 print:p-0",
+        // 라이트모드: 바깥 여백·간격을 줄이고, 낮은 노트북 화면에서도 페이지 스크롤이 생기지 않게 최소 높이를 낮춤
+        "lite:gap-2 lite:px-2 lite:pt-2 lite:lg:min-h-[560px] lite:lg:pb-2",
         (managerActive || monthActive) && "hidden",
       )}
     >
@@ -325,9 +330,9 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       <main
         ref={mainSplitContainer}
         style={mainSplit.style}
-        className="flex min-w-0 flex-col gap-3 sm:gap-4 lg:grid lg:min-h-0 lg:flex-1 lg:gap-0 lg:[grid-template-columns:var(--split-cols)] print:block"
+        className="flex min-w-0 flex-col gap-3 sm:gap-4 lg:grid lg:min-h-0 lg:flex-1 lg:gap-0 lg:[grid-template-columns:var(--split-cols)] lite:max-lg:gap-2 print:block"
       >
-        <div className="flex min-w-0 flex-col gap-3 sm:gap-4 lg:min-h-0 lg:gap-5 print:block">
+        <div className="flex min-w-0 flex-col gap-3 sm:gap-4 lg:min-h-0 lg:gap-5 lite:gap-2 print:block">
           {view === "week" && <WeekBar />}
           {view === "search" ? (
             <SearchView />
@@ -342,7 +347,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
           {!isMobile && !isDesktop && (
             <div
               className={`grid print:hidden transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                detailOpen ? "grid-rows-[1fr] opacity-100" : "-mt-3 grid-rows-[0fr] opacity-0 sm:-mt-4"
+                detailOpen ? "grid-rows-[1fr] opacity-100" : "-mt-3 grid-rows-[0fr] opacity-0 sm:-mt-4 lite:-mt-2"
               }`}
               aria-hidden={!detailOpen}
               data-keep-selection
@@ -416,7 +421,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
           </button>
         </div>
       )}
-    </>
+    </div>
   );
 }
 

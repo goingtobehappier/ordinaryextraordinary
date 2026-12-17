@@ -175,6 +175,13 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
         return;
       }
       confirmed.current = current;
+      // 같은 과업을 띄운 다른 상세 화면(요약·검색 모달 ↔ 우측 패널)도 맞춤 → 낡은 목록으로 덮어쓰지 않게.
+      // 이 화면은 아직 저장 중(inflight)이라 자기 이벤트는 건너뜀
+      window.dispatchEvent(
+        new CustomEvent<RemoteDetail>(DETAIL_REMOTE_EVENT, {
+          detail: { todoId: todo.id, row: { memo: current.memo, subtasks: current.subtasks } },
+        }),
+      );
       current = queued.current;
     }
     inflight.current = false;
@@ -191,12 +198,11 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
     const onRemote = (e: Event) => {
       const { todoId, row } = (e as CustomEvent<RemoteDetail>).detail;
       if (todoId !== todo.id || inflight.current || memoPending()) return;
+      const remoteSubs = row.subtasks ?? row.sub_tasks;
       const next: Detail = {
         memo: typeof row.memo === "string" ? row.memo : confirmed.current.memo,
-        subtasks:
-          "subtasks" in row || "sub_tasks" in row
-            ? toSubtasks(row.subtasks ?? row.sub_tasks)
-            : confirmed.current.subtasks,
+        // 값이 빠진 이벤트(null)를 빈 목록으로 오해하지 않도록
+        subtasks: remoteSubs == null ? confirmed.current.subtasks : toSubtasks(remoteSubs),
       };
       confirmed.current = next;
       setMemo(next.memo);
@@ -331,7 +337,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
       )}
     >
       {/* 상단 바 */}
-      <div className="flex min-w-0 items-center gap-2 border-b border-black/5 px-4 py-3 sm:gap-3 sm:px-6">
+      <div className="flex min-w-0 items-center gap-2 border-b border-black/5 px-4 py-3 sm:gap-3 sm:px-6 lite:px-3 lite:py-1.5">
         <button
           onClick={() => void toggleDone(todo, doneDate)}
           className={cn(
@@ -409,6 +415,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
           className={cn(
             "flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-4 py-4 scroll-thin",
             side ? "py-3" : "sm:px-6",
+            "lite:gap-2 lite:px-3 lite:py-2",
           )}
         >
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
@@ -599,7 +606,7 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
         )}
 
         {/* 하위 작업 */}
-        <div className="flex min-h-0 min-w-0 flex-col px-4 py-4 sm:px-5">
+        <div className="flex min-h-0 min-w-0 flex-col px-4 py-4 sm:px-5 lite:px-3 lite:py-2">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-sm font-semibold">하위 작업</span>
             <span className="text-xs tabular-nums text-ink-2">
@@ -788,7 +795,9 @@ function TimeField({
   const commit = (v: string) => {
     if (!onCommit(v)) setDraft(value);
   };
-  const saver = useDebouncedCallback(commit, 700);
+  // 입력 중 자동 저장이 거부돼도(예: 시만 바꿔 잠시 종료보다 늦어짐) 입력값은 그대로 둠.
+  // 여기서 되돌리면 이어서 친 '분'이 이전 '시'에 붙어 엉뚱한 시각이 저장됨. 되돌리기는 포커스를 잃을 때만
+  const saver = useDebouncedCallback((v: string) => void onCommit(v), 700);
   return (
     <input
       type="time"
@@ -801,8 +810,8 @@ function TimeField({
       }}
       onBlur={(e) => {
         setFocused(false);
-        if (saver.isPending()) saver.flush();
-        else commit(e.currentTarget.value);
+        saver.cancel();
+        commit(e.currentTarget.value);
         setSynced(value);
       }}
       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}

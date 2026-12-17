@@ -310,8 +310,8 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
 
   return (
     <GlassPanel className={cn("flex h-[560px] min-h-0 min-w-0 flex-col overflow-hidden sm:h-[640px] lg:h-auto lg:flex-1", className)}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-black/5 px-4 py-3 sm:px-6 sm:py-3.5">
-        <h2 className="shrink-0 whitespace-nowrap text-[17px] font-semibold tracking-[-0.01em] sm:text-[19px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-black/5 px-4 py-3 sm:px-6 sm:py-3.5 lite:px-3 lite:py-1.5 lite:md:flex-nowrap">
+        <h2 className="shrink-0 whitespace-nowrap text-[17px] font-semibold tracking-[-0.01em] sm:text-[19px] lite:text-[15px]">
           {cur.getFullYear()}년 {month + 1}월
         </h2>
         <div className="flex shrink-0">
@@ -334,15 +334,15 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
         </span>
       </div>
 
-      <div className="grid grid-cols-7 border-b border-black/5 px-1.5 pt-2 sm:px-3">
+      <div className="grid grid-cols-7 border-b border-black/5 px-1.5 pt-2 sm:px-3 lite:px-1.5 lite:pt-1">
         {WEEKDAY_KO.map((w, i) => (
-          <div key={w} className={cn("px-1 pb-1.5 text-center text-xs font-medium sm:px-2 sm:text-left", i >= 5 ? "text-[#ff3b30]/80" : "text-ink-2")}>
+          <div key={w} className={cn("px-1 pb-1.5 lite:pb-0.5 text-center text-xs font-medium sm:px-2 sm:text-left", i >= 5 ? "text-[#ff3b30]/80" : "text-ink-2")}>
             {w}
           </div>
         ))}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-rows-6 gap-1 p-1.5 sm:gap-1.5 sm:p-3">
+      <div className="grid min-h-0 flex-1 grid-rows-6 gap-1 p-1.5 sm:gap-1.5 sm:p-3 lite:gap-1 lite:p-1.5">
         {weeks.map((week) => {
           const { segments, laneCount } = layoutWeekSpans(week, spanSources);
           const shownSegments = segments.filter((s) => s.lane < MAX_LANES);
@@ -418,7 +418,7 @@ export function MonthView({ onPickDate, className }: { onPickDate?: (iso: string
                     {...events}
                     style={{ gridColumn: col + 1, gridRow: 1 }}
                     className={cn(
-                      "pointer-events-none relative z-[1] flex min-w-0 flex-wrap items-center gap-1 px-1.5 pb-1 pt-1 max-sm:justify-center sm:px-2 sm:pt-1.5",
+                      "pointer-events-none relative z-[1] flex min-w-0 flex-wrap items-center gap-1 px-1.5 pb-1 pt-1 max-sm:justify-center sm:px-2 sm:pt-1.5 lite:pb-0 lite:pt-0.5",
                       !inMonth && "opacity-45",
                     )}
                   >

@@ -9,6 +9,8 @@ export function GlassPanel({ className, ...props }: ComponentProps<"section">) {
     <section
       className={cn(
         "rounded-lg border border-white/40 bg-white/70 drop-shadow-xl backdrop-blur-xl",
+        // 라이트모드: 그림자·블러 없이 얇은 선만 (쌓임 맥락은 isolate로 유지)
+        "lite:isolate lite:border-black/[0.06] lite:drop-shadow-none lite:backdrop-blur-none",
         className,
       )}
       {...props}

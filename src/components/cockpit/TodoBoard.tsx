@@ -151,6 +151,8 @@ export function TodoBoard() {
           "flex flex-wrap items-center gap-y-2 border-b border-black/5 pb-3 pt-3.5 sm:pt-4 xl:flex-nowrap",
           // 모바일: 날짜 전체가 한 줄에 보이도록 좌우 여백·간격을 줄임
           isMobile ? "gap-x-2 px-3" : "gap-x-4 px-4 sm:px-6",
+          // 라이트모드: 날짜·종일·태그 필터를 한 줄로 (태그는 이 줄 안에서 가로 스크롤)
+          "lite:gap-y-1 lite:py-1.5 lite:md:flex-nowrap lite:md:gap-x-2 lite:md:px-3",
         )}
       >
         {view === "day" && (
@@ -164,11 +166,11 @@ export function TodoBoard() {
           </div>
         )}
         {/* 모바일: 날짜는 말줄임 없이 전체 표시 (줄어들지 않음, 공간이 부족하면 토글 버튼이 다음 줄로) */}
-        <div className={cn(isMobile ? "shrink-0" : "min-w-0 shrink")}>
+        <div className={cn(isMobile ? "shrink-0" : "min-w-0 shrink lite:shrink-0")}>
           <h2
             className={cn(
               "font-semibold tracking-[-0.01em]",
-              isMobile ? "whitespace-nowrap text-[16px]" : "truncate text-[17px] sm:text-[19px]",
+              isMobile ? "whitespace-nowrap text-[16px]" : "truncate text-[17px] sm:text-[19px] lite:text-[15px]",
             )}
           >
             {formatLong(selectedDate)}
@@ -203,7 +205,7 @@ export function TodoBoard() {
 
         {/* 1차 태그 필터: 모바일(앱)에서는 렌더링하지 않음 / 소형 화면: 아랫줄 전체 폭 / 데스크톱: 우측 정렬. 2차 태그는 검색으로만 조회 */}
         {!isMobile && (
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 pb-0.5 xl:ml-auto xl:w-auto xl:max-w-[66%]">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 pb-0.5 xl:ml-auto xl:w-auto xl:max-w-[66%] lite:ml-auto lite:w-auto lite:flex-nowrap lite:pb-0">
           <Tags className="size-4 shrink-0 text-ink-2" />
           <button
             onClick={clearTags}
@@ -220,7 +222,7 @@ export function TodoBoard() {
               value={activeCategories}
               onToggle={toggleCategory}
               onClear={clearCategories}
-              className="mx-0 shrink-0 overflow-visible px-0"
+              className="mx-0 shrink-0 overflow-visible px-0 lite:shrink lite:overflow-x-auto"
             />
           )}
           <button
@@ -495,9 +497,10 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
       data-tour="quick-add"
       // 패널 폭 기준(화면 폭 아님: 좌우 열 너비를 조절할 수 있음). 1520px 미만이면 제목 입력이 윗줄 전체,
       // 시간·태그·반복·추가는 아랫줄에서 줄바꿈 → 제목칸이 다른 칸에 밀려 찌그러지지 않음
-      className="flex flex-wrap items-center gap-2 border-b border-black/5 px-4 py-3 sm:px-6 @min-[1520px]:flex-nowrap"
+      // 라이트모드: 제목은 최소 280px(패널이 더 좁으면 한 줄 전체)를 먼저 확보하고 시간이 옆에, 나머지는 아랫줄로
+      className="flex flex-wrap items-center gap-2 border-b border-black/5 px-4 py-3 sm:px-6 @min-[1520px]:flex-nowrap lite:gap-1.5 lite:px-3 lite:py-1.5"
     >
-      <div className="relative min-w-0 flex-1 basis-full @min-[1520px]:basis-0">
+      <div className="relative min-w-0 flex-1 basis-full @min-[1520px]:basis-0 lite:grow-[3] lite:basis-[280px]">
         <Plus className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-apple-blue" />
         <GlassInput
           id={NEW_TODO_INPUT_ID}
@@ -506,7 +509,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={onTitleKeyDown}
           placeholder="할 일 → Enter → 시간 → 1차 태그 → #2차 태그 → Enter"
-          className="w-full truncate pl-9 pr-3 @min-[480px]:pr-20"
+          className="w-full truncate pl-9 pr-3 @min-[480px]:pr-20 lite:h-8 lite:pl-8 lite:pr-10"
           maxLength={300}
           autoComplete="off"
         />
@@ -518,7 +521,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
       </div>
       <div
         className={cn(
-          "flex h-9 shrink-0 items-center gap-1 rounded-md border border-black/5 bg-white/60 px-2 text-sm",
+          "flex h-9 shrink-0 items-center gap-1 rounded-md border border-black/5 bg-white/60 px-2 text-sm lite:h-8 lite:px-1.5 lite:text-xs",
           timeError && "ring-2 ring-[#ff3b30]/50",
         )}
         title={timeError ? "종료 시간은 시작 시간 이후여야 합니다" : "시간 (선택)"}
@@ -554,7 +557,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
       {repeat === "none" && (
         <label
           className={cn(
-            "flex h-9 shrink-0 items-center gap-1 rounded-md border border-black/5 bg-white/60 px-2 text-sm",
+            "flex h-9 shrink-0 items-center gap-1 rounded-md border border-black/5 bg-white/60 px-2 text-sm lite:h-8 lite:px-1.5",
             endDate && endDate <= selectedDate && "ring-2 ring-[#ff3b30]/50",
           )}
           title="기간 업무: 종료일 (선택)"
@@ -586,7 +589,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
         value={category}
         onChange={setCategory}
         onDone={() => tagsRef.current?.focus()}
-        className="w-[112px] shrink-0"
+        className="w-[112px] shrink-0 lite:w-[104px] lite:[&>button]:h-8"
       />
       <TagChipInput
         ref={tagsRef}
@@ -595,12 +598,12 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
         draft={tagDraft}
         onDraftChange={setTagDraft}
         onSubmit={(tags) => void submit(tags)}
-        className="min-w-[160px] flex-1 @min-[1520px]:w-56 @min-[1520px]:flex-none"
+        className="min-w-[160px] flex-1 @min-[1520px]:w-56 @min-[1520px]:flex-none lite:min-w-[104px] lite:[&>div]:h-8"
       />
       <select
         value={repeat}
         onChange={(e) => setRepeat(e.target.value as Repeat)}
-        className="h-9 shrink-0 rounded-md border border-black/5 bg-white/60 px-2 text-sm outline-none focus:ring-2 focus:ring-apple-blue/40"
+        className="h-9 shrink-0 rounded-md border border-black/5 bg-white/60 px-2 text-sm outline-none focus:ring-2 focus:ring-apple-blue/40 lite:h-8 lite:px-1 lite:text-xs"
         aria-label="반복 (선택)"
       >
         {REPEATS.map((r) => (
@@ -609,7 +612,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
           </option>
         ))}
       </select>
-      <GlassButton type="submit" variant="primary" className="h-9 shrink-0 whitespace-nowrap px-4" disabled={!title.trim() || saving}>
+      <GlassButton type="submit" variant="primary" className="h-9 shrink-0 whitespace-nowrap px-4 lite:h-8 lite:px-3" disabled={!title.trim() || saving}>
         {saving ? <Loader2 className="size-4 animate-spin" /> : "추가"}
       </GlassButton>
     </form>
@@ -649,7 +652,7 @@ export function TodoList({
 
   return (
     <>
-    <ul className={cn("min-h-0 min-w-0 space-y-0.5 overflow-y-auto px-2 py-2 sm:px-3 scroll-thin", compact ? "px-2 sm:px-3" : "border-b border-black/5 md:border-b-0 md:border-r", className)}>
+    <ul className={cn("min-h-0 min-w-0 space-y-0.5 overflow-y-auto px-2 py-2 sm:px-3 scroll-thin lite:px-1 lite:py-1", compact ? "px-2 sm:px-3" : "border-b border-black/5 md:border-b-0 md:border-r", className)}>
       {todos.map((t) => {
         // 단일 일정은 원래 날짜에 완료 기록 (지난 미완료 항목도 원래 날짜의 완료로 남음)
         const doneDate = occurrenceDate(t, date);

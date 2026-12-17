@@ -89,8 +89,8 @@ export function DayTaskPanel({ className }: { className?: string }) {
 
   return (
     <GlassPanel className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden print:hidden", className)}>
-      <div className="flex items-center gap-3 border-b border-black/5 px-4 py-3 sm:px-5 sm:py-4">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-apple-blue/10">
+      <div className="flex items-center gap-3 border-b border-black/5 px-4 py-3 sm:px-5 sm:py-4 lite:gap-2 lite:px-3 lite:py-1.5">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-apple-blue/10 lite:hidden">
           <ListChecks className="size-[18px] text-apple-blue" />
         </div>
         <div className="min-w-0 flex-1">
@@ -135,7 +135,7 @@ export function DayTaskPanel({ className }: { className?: string }) {
           e.preventDefault();
           void submit();
         }}
-        className="flex items-center gap-2 border-b border-black/5 px-4 py-2.5"
+        className="flex items-center gap-2 border-b border-black/5 px-4 py-2.5 lite:px-3 lite:py-1.5"
       >
         <div className="relative min-w-0 flex-1">
           {saving ? (
@@ -153,7 +153,7 @@ export function DayTaskPanel({ className }: { className?: string }) {
             placeholder={
               asOffDay ? "휴일 추가 (예: 연차) → Enter" : allDay ? "종일 일정 추가 → Enter" : slot ? `${slot}에 할 일 추가 → Enter` : "이 날짜에 할 일 추가 → Enter"
             }
-            className="w-full pl-9"
+            className="w-full pl-9 lite:h-8"
             maxLength={300}
             autoComplete="off"
             aria-label="선택한 날짜에 할 일 추가"

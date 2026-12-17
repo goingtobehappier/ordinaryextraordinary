@@ -9,6 +9,7 @@ import { DEADLINE_SLOT, type Todo } from "@/lib/types";
 import { useCategoryLabels, useCategoryStyle } from "@/store/categories";
 import { CategoryFilterChips, useActiveCategoryFilter } from "./CategoryFilterChips";
 import { cn } from "@/lib/cn";
+import { useLite } from "@/store/lite";
 import { getKoreanHoliday } from "@/lib/holidays";
 import { HolidayBadge } from "./HolidayBadge";
 import { HideCompletedToggle } from "./HideCompletedToggle";
@@ -111,6 +112,7 @@ export function WeekBar() {
   const filter = useActiveCategoryFilter(storedFilter);
   const filtering = filter.length > 0;
   const hideCompleted = useCockpit((s) => s.hideCompleted);
+  const lite = useLite();
 
   // weekStart부터 연속 7일 — 표시 기준(오늘부터 / 월~일)에 맞는 첫째 날은 스토어가 계산
   const days = Array.from({ length: WEEK_WINDOW_DAYS }, (_, i) => addDays(weekStart, i));
@@ -132,9 +134,9 @@ export function WeekBar() {
       .sort(byTime) }));
 
   return (
-    <GlassPanel className="relative z-20 flex min-w-0 shrink-0 flex-col gap-3 px-2.5 pb-3 pt-3 sm:px-4 sm:pb-4">
+    <GlassPanel className="relative z-20 flex min-w-0 shrink-0 flex-col gap-3 px-2.5 pb-3 pt-3 sm:px-4 sm:pb-4 lite:gap-1.5 lite:px-2 lite:py-1.5">
       {/* 월 · 주 이동 · 오늘 · 표시 기준 · 1차 태그 필터 (좁은 화면에서는 줄바꿈) */}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 pl-1 text-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 pl-1 text-xs lite:gap-y-1 lite:md:flex-nowrap">
         <span className="shrink-0 whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em]">{rangeTitle}</span>
         {/* 7일 단위 이동 (하루 이동은 단축키 Alt+←/→ — 스트립 밖으로 나가면 표시 기준에 맞춰 새 7일) */}
         <div className="flex shrink-0 items-center">
@@ -152,12 +154,12 @@ export function WeekBar() {
 
         {/* 1차 태그 필터 — 남는 폭을 쓰고, 좁은 화면에서는 아랫줄 전체 폭 + 가로 스크롤 */}
         <span aria-hidden className="mx-1 hidden h-4 w-px shrink-0 bg-black/10 sm:block" />
-        <CategoryFilterChips value={filter} onToggle={toggleFilter} onClear={clearFilter} className="max-sm:w-full" />
+        <CategoryFilterChips value={filter} onToggle={toggleFilter} onClear={clearFilter} className="max-sm:w-full lite:md:flex-1" />
         <HideCompletedToggle className="ml-auto max-sm:hidden" />
 
       </div>
 
-      <div className="grid grid-cols-7 gap-1 sm:gap-1.5 md:gap-2.5">
+      <div className="grid grid-cols-7 gap-1 sm:gap-1.5 md:gap-2.5 lite:gap-1">
         {perDay.map(({ iso, items }) => {
           const done = items.filter((t) => isDoneOn(t, iso)).length;
           const dueCount = items.filter((t) => t.category === deadlineLabel && !isDoneOn(t, iso)).length;
@@ -169,7 +171,7 @@ export function WeekBar() {
           const external = filtering ? [] : externalOn(iso).filter((e) => !e.allDay);
           const allDay = allDayOn(iso);
           // 종일 칩이 있으면 일정 줄을 줄여 카드 높이 유지
-          const rows = Math.max(0, 2 - (allDay.length ? 1 : 0));
+          const rows = Math.max(0, (lite ? 1 : 2) - (allDay.length ? 1 : 0));
           // 할 일을 먼저 채우고 남는 칸에 외부 일정
           const externalShown = external.slice(0, Math.max(0, rows - Math.min(timedItems.length, rows)));
           const selected = iso === selectedDate;
@@ -196,9 +198,11 @@ export function WeekBar() {
               className={cn(
                 // 모바일: 요일·날짜·진행률만 표시하는 컴팩트 카드 / 태블릿 이상: 지정 시간 일정까지
                 "group relative flex h-[84px] min-w-0 flex-col overflow-hidden rounded-md border px-1.5 py-1.5 text-left sm:px-2 md:h-[118px] md:px-3 md:py-2",
+                // 라이트모드: 카드를 낮춰 아래 목록·타임블록 공간 확보 (일정 줄도 한 줄 줄임)
+                "lite:h-[72px] lite:py-1 lite:md:h-[88px] lite:md:px-2",
                 "transition-[background-color,box-shadow,transform,border-color] duration-200 active:scale-[0.98]",
                 selected
-                  ? "border-transparent bg-apple-blue text-white shadow-lg shadow-apple-blue/30"
+                  ? "border-transparent bg-apple-blue text-white shadow-lg shadow-apple-blue/30 lite:shadow-none"
                   : "border-white/50 bg-white/50 hover:bg-white/80",
                 dragOver === iso && "ring-2 ring-apple-mint ring-offset-2",
               )}
@@ -214,7 +218,7 @@ export function WeekBar() {
                 </span>
                 <span
                   className={cn(
-                    "shrink-0 text-[17px] font-semibold leading-none tracking-[-0.02em] md:text-[20px]",
+                    "shrink-0 text-[17px] font-semibold leading-none tracking-[-0.02em] md:text-[20px] lite:text-[16px]",
                     !selected && holiday && "text-[#ff3b30]",
                   )}
                 >

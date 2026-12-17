@@ -7,7 +7,7 @@ import { useLunch } from "@/store/lunch";
 import { useAllDay, coversDate } from "@/store/allDay";
 import { clockLabel, isDoneOn, isMultiDay, minutesToTime, occursOn, rangeLabel, timeToMinutes, todayISO, weekdayIndex, timedOn } from "@/lib/date";
 import { getKoreanHoliday } from "@/lib/holidays";
-import { buildTimeScale, nextStart } from "@/lib/timeScale";
+import { SNAP, buildTimeScale, maxStart, minEnd, nextStart, snap, stepSnap } from "@/lib/timeScale";
 import { isTodoDrag, readTodoDrag, readTodoDragDate } from "@/lib/dnd";
 import { type Todo } from "@/lib/types";
 import { useCategoryStyle } from "@/store/categories";
@@ -28,7 +28,6 @@ const MAX_HOUR_PX = 64;
 const DEFAULT_HOUR_PX = 44;
 /** 그리드 위아래 여백: 시간 라벨이 구분선 중앙에 걸쳐 반 줄씩 튀어나오므로 잘리지 않게 확보 */
 const GRID_PAD_Y = 8;
-const SNAP = 15; // 분 단위 스냅
 const DEFAULT_DURATION = 60; // 새로 배치 시 기본 1시간
 const EDGE_PX = 6; // 위/아래 가장자리 리사이즈 영역
 /** 짧은 블록에서는 가운데를 이동·클릭용으로 남기도록 가장자리 영역을 줄임 */
@@ -48,7 +47,6 @@ const TWO_LINE_PX = 36;
 export const LUNCH = { start: 11 * 60 + 30, end: 13 * 60, label: "점심시간" };
 const LUNCH_KEY = "__lunch__";
 
-const snap = (m: number) => Math.round(m / SNAP) * SNAP;
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
 /** todo의 실제 시작/종료(분). 종료가 없으면 기본 1시간 */
@@ -249,7 +247,8 @@ export function TimeBlocks({
     if (!isTodoDrag(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    setDropAt(clamp(snap(minuteAt(e.clientY) - SNAP), DAY_START, DAY_END - DEFAULT_DURATION));
+    // 놓은 위치가 곧 시작 시각 (17:00 선에 놓으면 17:00)
+    setDropAt(clamp(snap(minuteAt(e.clientY)), DAY_START, DAY_END - DEFAULT_DURATION));
   }
 
   function onDrop(e: React.DragEvent) {
@@ -265,7 +264,7 @@ export function TimeBlocks({
     // 이미 시간이 있으면 길이 유지(표시 범위보다 길면 범위에 맞춤), 새로 배치하면 기본 1시간
     const span = spanOf(keepDate ? timedOn(todo, date) : todo);
     const dur = Math.min(span ? span.e - span.s : DEFAULT_DURATION, DAY_END - DAY_START);
-    const s = clamp(snap(minuteAt(e.clientY) - SNAP), DAY_START, DAY_END - dur);
+    const s = clamp(snap(minuteAt(e.clientY)), DAY_START, DAY_END - dur);
     // 새 항목·임시 id를 만들지 않고 기존 todo.id의 시간(이월 항목이면 날짜까지)만 UPDATE
     // 단일 일정의 기준 날짜는 원래 날짜 → 지난 미완료 항목은 시간 지정과 함께 이 날짜로 이동
     const occDate = keepDate ? date : todo.repeat === "none" ? todo.date : (readTodoDragDate(e) ?? date);
@@ -310,20 +309,22 @@ export function TimeBlocks({
     const dy = e.clientY - drag.startY + (scroller.scrollTop - drag.startScroll);
     // 칸마다 높이가 다를 수 있으므로 잡은 쪽 끝의 화면 위치를 옮긴 뒤 분으로 환산
     const anchor = drag.mode === "bottom" ? drag.origE : drag.origS;
-    const delta = snap(scale.toMinute(minToPx(anchor) + dy) - anchor);
-    const dur = drag.origE - drag.origS;
-    // 15분보다 짧은 일정은 원래 길이까지 허용 (가장자리를 살짝 건드려도 15분으로 늘어나지 않게)
-    const minDur = Math.min(SNAP, dur);
-    let { s, e: end } = drag;
-    if (drag.mode === "move") {
-      s = clamp(drag.origS + delta, DAY_START, DAY_END - dur);
+    const target = snap(scale.toMinute(minToPx(anchor) + dy));
+    const orig = { s: drag.origS, e: drag.origE };
+    const dur = orig.e - orig.s;
+    // 거의 움직이지 않았거나 제자리로 되돌리면 원래 시각 그대로 (눈금에 안 맞는 일정이 클릭만으로 튀지 않게)
+    // 끌기 시작한 뒤에는 기준을 1px로: 낮은 시간 칸에서는 5~10분 차이(18:10 → 18:00)가 몇 px뿐이라 정시로 맞추는 이동이 묻히지 않게
+    const away = Math.abs(dy) > (drag.moved ? 1 : 3);
+    let { s, e: end } = orig;
+    if (away && drag.mode === "move") {
+      s = clamp(target, DAY_START, DAY_END - dur);
       end = s + dur;
-    } else if (drag.mode === "top") {
-      s = clamp(drag.origS + delta, DAY_START, drag.origE - minDur);
-    } else {
-      end = clamp(drag.origE + delta, drag.origS + minDur, DAY_END);
+    } else if (away && drag.mode === "top") {
+      s = clamp(target, DAY_START, maxStart(orig));
+    } else if (away) {
+      end = clamp(target, minEnd(orig), DAY_END);
     }
-    const moved = drag.moved || Math.abs(dy) > 3;
+    const moved = drag.moved || away;
     if (s !== drag.s || end !== drag.e || moved !== drag.moved) setDrag({ ...drag, s, e: end, moved });
   }
 
@@ -346,12 +347,12 @@ export function TimeBlocks({
       e.preventDefault();
       selectTodo(selectedTodoId === b.todo.id ? null : b.todo.id);
     } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey) {
-      // ↑/↓: 15분 이동, Shift+↑/↓: 길이 조절
+      // ↑/↓: 15분 눈금으로 이동, Shift+↑/↓: 길이 조절
       e.preventDefault();
-      const d = e.key === "ArrowUp" ? -SNAP : SNAP;
-      if (e.shiftKey) commit(b.todo, b.s, clamp(b.e + d, b.s + Math.min(SNAP, b.e - b.s), DAY_END));
+      const dir = e.key === "ArrowUp" ? -1 : 1;
+      if (e.shiftKey) commit(b.todo, b.s, clamp(stepSnap(b.e, dir), minEnd(b), DAY_END));
       else {
-        const s = clamp(b.s + d, DAY_START, DAY_END - (b.e - b.s));
+        const s = clamp(stepSnap(b.s, dir), DAY_START, DAY_END - (b.e - b.s));
         commit(b.todo, s, s + (b.e - b.s));
       }
     }
@@ -361,7 +362,7 @@ export function TimeBlocks({
 
   return (
     <div data-tour="timeblock" className={cn("flex min-h-0 min-w-0 flex-col", className)}>
-      <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3 text-xs text-ink-2 sm:px-5">
+      <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3 text-xs text-ink-2 sm:px-5 lite:px-3 lite:pb-0 lite:pt-1">
         <span className="min-w-0 truncate font-medium">
           타임블록<span className="hidden lg:inline"> · 목록에서 끌어다 놓기</span>
         </span>
@@ -444,7 +445,7 @@ export function TimeBlocks({
         }}
         onDrop={onDrop}
         // 상하 여백(GRID_PAD_Y): 라벨이 구분선 중앙에 걸치므로 09:00·22:00 라벨이 잘리지 않게 확보
-        className={cn("relative min-h-0 flex-1 overflow-y-auto px-3 scroll-thin", drag && "select-none")}
+        className={cn("relative min-h-0 flex-1 overflow-y-auto px-3 scroll-thin lite:pl-1 lite:pr-2", drag && "select-none")}
         style={{ paddingTop: GRID_PAD_Y, paddingBottom: GRID_PAD_Y }}
       >
         <div ref={gridRef} className="relative" style={{ height: scale.offsets[hours.length] }}>

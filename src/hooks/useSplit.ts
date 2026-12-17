@@ -200,10 +200,11 @@ export function useSplit({
     writeRatio(storageKey, clampRatio(next, rect ? (isX ? rect.width : rect.height) : size));
   };
 
-  /** grid-template 값: 앞 패널 · 핸들 · 뒤 패널 (CSS에서도 최소 크기를 한 번 더 보장) */
+  /** grid-template 값: 앞 패널 · 핸들 · 뒤 패널 (CSS에서도 최소 크기를 한 번 더 보장).
+   *  fr은 100배로: 한쪽이 최소 크기에 걸려 남은 fr 합이 1보다 작아지면 그리드가 남는 폭을 채우지 않음 */
   const tracks =
-    `minmax(min(${minStart}px, 45%), ${ratio.toFixed(4)}fr) ${handleSize}px ` +
-    `minmax(min(${minEnd}px, 45%), ${(1 - ratio).toFixed(4)}fr)`;
+    `minmax(min(${minStart}px, 45%), ${(ratio * 100).toFixed(2)}fr) ${handleSize}px ` +
+    `minmax(min(${minEnd}px, 45%), ${((1 - ratio) * 100).toFixed(2)}fr)`;
 
   return {
     bindContainer,

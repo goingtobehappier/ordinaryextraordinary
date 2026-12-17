@@ -11,6 +11,18 @@ export type TimeScale = {
 
 type Span = { s: number; e: number };
 
+/** 시간 조절 단위(분). 이동량이 아니라 결과 시각을 이 눈금(00·15·30·45분)에 맞춤 → 16:55도 17:00으로 옮길 수 있음 */
+export const SNAP = 15;
+export const snap = (m: number) => Math.round(m / SNAP) * SNAP;
+const snapUp = (m: number) => Math.ceil(m / SNAP) * SNAP;
+const snapDown = (m: number) => Math.floor(m / SNAP) * SNAP;
+/** 방향키 한 번: 현재 시각 다음/이전 눈금 (16:55 → 17:00, 17:00 → 17:15) */
+export const stepSnap = (m: number, dir: 1 | -1) => (dir > 0 ? snapDown(m) + SNAP : snapUp(m) - SNAP);
+
+/** 길이를 줄일 수 있는 한계: 15분 이상 남는 눈금. 이미 그보다 짧은 일정은 원래 길이까지 */
+export const minEnd = ({ s, e }: Span) => Math.min(snapUp(s + SNAP), e);
+export const maxStart = ({ s, e }: Span) => Math.max(snapDown(e - SNAP), s);
+
 /** 이 블록이 끝난 뒤 처음 시작하는 블록의 시작 시각 (없으면 표시 범위의 끝) */
 export function nextStart(block: Span, blocks: Span[], dayEnd: number) {
   return blocks.reduce((min, o) => (o.s >= block.e && o.s < min ? o.s : min), dayEnd);

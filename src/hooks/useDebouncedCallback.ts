@@ -36,5 +36,12 @@ export function useDebouncedCallback<A extends unknown[]>(fn: (...args: A) => vo
   /** 아직 실행되지 않은 호출이 있는지 */
   const isPending = useCallback(() => pending.current !== null, []);
 
-  return { call, flush, isPending };
+  /** 대기 중인 호출을 실행하지 않고 버림 */
+  const cancel = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    pending.current = null;
+  }, []);
+
+  return { call, flush, cancel, isPending };
 }

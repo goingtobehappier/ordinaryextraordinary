@@ -24,6 +24,8 @@ function safeJson(s: string): unknown {
 export function toSubtasks(raw: unknown): Subtask[] {
   const arr = typeof raw === "string" ? safeJson(raw) : raw;
   if (!Array.isArray(arr)) return [];
+  // id가 겹치면(레거시 데이터) 한 항목의 수정·삭제가 다른 항목까지 바꾸므로 고유하게 맞춤
+  const seen = new Set<string>();
   return arr
     .map((e, i) =>
       typeof e === "string"
@@ -34,7 +36,12 @@ export function toSubtasks(raw: unknown): Subtask[] {
             done: Boolean(e?.done ?? e?.completed),
           },
     )
-    .filter((s) => s.text);
+    .filter((s) => s.text)
+    .map((s, i) => {
+      const id = seen.has(s.id) ? `${s.id}-${i}` : s.id;
+      seen.add(id);
+      return { ...s, id };
+    });
 }
 
 // ───────────────────────────── 에러 분류 ─────────────────────────────
@@ -109,9 +116,13 @@ const fail = <T,>(error: PostgrestError): DetailResult<T> => ({ ok: false, error
 
 // ───────────────────────────── 조회 ─────────────────────────────
 
+/** 과업별로 아직 끝나지 않은 저장. 화면 전환 직후의 조회가 저장 전 값을 읽지 않도록 기다림 */
+const saving = new Map<string, Promise<unknown>>();
+
 /** 상세 조회. RLS가 본인 행만 돌려주므로 user_id 필터 없이 todo_id로만 조회 (userId 미확정 시 잘못된 uuid 오류 방지) */
 export async function loadTodoDetail(sb: SupabaseClient, todoId: string): Promise<DetailResult<Detail>> {
   try {
+    while (saving.has(todoId)) await saving.get(todoId);
     const query = (cols: string) =>
       sb.from("todo_details").select(cols).eq("todo_id", todoId).limit(1);
     let { data, error } = await query("memo, subtasks");
@@ -153,7 +164,20 @@ async function write(sb: SupabaseClient, row: Row) {
  *  - subtasks 컬럼이 없으면 레거시 sub_tasks 컬럼에 저장
  *  - 세션 만료/RLS 거부면 토큰을 갱신하고 한 번 재시도
  */
-export async function saveTodoDetail(
+export function saveTodoDetail(
+  sb: SupabaseClient,
+  todoId: string,
+  detail: Detail,
+  fallbackUserId: string | null,
+): Promise<DetailResult<null>> {
+  const run = saveDetail(sb, todoId, detail, fallbackUserId).finally(() => {
+    if (saving.get(todoId) === run) saving.delete(todoId);
+  });
+  saving.set(todoId, run);
+  return run;
+}
+
+async function saveDetail(
   sb: SupabaseClient,
   todoId: string,
   detail: Detail,

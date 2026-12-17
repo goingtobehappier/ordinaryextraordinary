@@ -10,6 +10,16 @@
   --font-mono: "SF Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
 }
 
+/* 라이트모드(경량 레이아웃): Cockpit 루트에 data-lite가 있을 때만 적용.
+   :is()로 명시도를 한 단계 높여 sm:/lg: 등 반응형 클래스보다 항상 우선. 인쇄에는 적용하지 않음 */
+@custom-variant lite {
+  @media not print {
+    &:is([data-lite] *) {
+      @slot;
+    }
+  }
+}
+
 :root {
   color-scheme: light;
 }
