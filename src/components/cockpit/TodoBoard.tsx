@@ -141,7 +141,7 @@ export function TodoBoard() {
     // 모바일(타임블록 탭): 입력 바 없이 화면 높이(하단 탭 제외)를 거의 다 타임블록에 씀
     <GlassPanel
       className={cn(
-        "flex min-h-0 min-w-0 flex-col overflow-hidden md:h-[720px] lg:h-auto lg:flex-1",
+        "@container flex min-h-0 min-w-0 flex-col overflow-hidden md:h-[720px] lg:h-auto lg:flex-1",
         isMobile && "h-[calc(100dvh-96px-env(safe-area-inset-bottom))] min-h-[520px]",
       )}
     >
@@ -493,10 +493,11 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
         void submit();
       }}
       data-tour="quick-add"
-      // xl 미만: 제목 입력이 윗줄 전체, 시간·태그·반복·추가는 아랫줄에서 줄바꿈
-      className="flex flex-wrap items-center gap-2 border-b border-black/5 px-4 py-3 sm:px-6 xl:flex-nowrap"
+      // 패널 폭 기준(화면 폭 아님: 좌우 열 너비를 조절할 수 있음). 1520px 미만이면 제목 입력이 윗줄 전체,
+      // 시간·태그·반복·추가는 아랫줄에서 줄바꿈 → 제목칸이 다른 칸에 밀려 찌그러지지 않음
+      className="flex flex-wrap items-center gap-2 border-b border-black/5 px-4 py-3 sm:px-6 @min-[1520px]:flex-nowrap"
     >
-      <div className="relative min-w-0 flex-1 basis-full xl:basis-auto">
+      <div className="relative min-w-0 flex-1 basis-full @min-[1520px]:basis-0">
         <Plus className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-apple-blue" />
         <GlassInput
           id={NEW_TODO_INPUT_ID}
@@ -505,11 +506,11 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={onTitleKeyDown}
           placeholder="할 일 → Enter → 시간 → 1차 태그 → #2차 태그 → Enter"
-          className="w-full truncate pl-9 pr-3 sm:pr-20"
+          className="w-full truncate pl-9 pr-3 @min-[480px]:pr-20"
           maxLength={300}
           autoComplete="off"
         />
-        <span className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 gap-0.5 sm:flex">
+        <span className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 gap-0.5 @min-[480px]:flex">
           {formatCombo(combo).map((k) => (
             <Kbd key={k}>{k}</Kbd>
           ))}
@@ -594,7 +595,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
         draft={tagDraft}
         onDraftChange={setTagDraft}
         onSubmit={(tags) => void submit(tags)}
-        className="min-w-[160px] flex-1 xl:w-56 xl:flex-none xl:shrink-0"
+        className="min-w-[160px] flex-1 @min-[1520px]:w-56 @min-[1520px]:flex-none"
       />
       <select
         value={repeat}
