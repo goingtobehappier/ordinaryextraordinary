@@ -34,6 +34,8 @@ import { SEARCH_INPUT_ID } from "./SearchBar";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { TaskReminders } from "./TaskReminders";
 import { CalendarSyncModal } from "./CalendarSyncModal";
+import { ApiKeysModal } from "./ApiKeysModal";
+import { useApiKeys } from "@/store/apiKeys";
 import { useCalendar } from "@/store/calendar";
 import { useLunch } from "@/store/lunch";
 import { useAllDay } from "@/store/allDay";
@@ -171,6 +173,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
   const clearError = useCockpit((s) => s.clearError);
   const loadCalendar = useCalendar((s) => s.loadEvents);
   const calendarOpen = useCalendar((s) => s.modalOpen);
+  const apiKeysOpen = useApiKeys((s) => s.modalOpen);
   const loadLunchSkips = useLunch((s) => s.load);
   const loadAllDay = useAllDay((s) => s.load);
   const loadCategories = useCategories((s) => s.load);
@@ -255,8 +258,8 @@ function CockpitApp({ user }: { user: CockpitUser }) {
 
   // 단축키 설정 중에는 녹화 입력과 충돌하지 않도록 비활성화
   // O.E. Buddy: A = 열기/닫기, Esc = 닫기 (PC). 선택 해제 Esc보다 먼저 등록해 우선 처리
-  useAssistantHotkey(!isMobile && !shortcutsOpen && !calendarOpen && !categoryEditorOpen);
-  useHotkeys(bindings, !shortcutsOpen && !calendarOpen && !categoryEditorOpen);
+  useAssistantHotkey(!isMobile && !shortcutsOpen && !calendarOpen && !apiKeysOpen && !categoryEditorOpen);
+  useHotkeys(bindings, !shortcutsOpen && !calendarOpen && !apiKeysOpen && !categoryEditorOpen);
   useDeselect();
   // 다른 기기(PC ↔ 모바일)의 변경을 실시간 반영 (사용자당 1회 구독, 언마운트 시 해제)
   useRealtimeSync(user.id);
@@ -388,6 +391,7 @@ function CockpitApp({ user }: { user: CockpitUser }) {
       {(isFullView(view) || isMobile) && selectedTodoId && <TaskEditModal />}
       {shortcutsOpen && <ShortcutSettings />}
       {calendarOpen && <CalendarSyncModal />}
+      {apiKeysOpen && <ApiKeysModal />}
       {categoryEditorOpen && <CategoryEditor />}
       <RepeatScopeDialog />
       <AllDayEndDialog />

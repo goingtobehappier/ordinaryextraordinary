@@ -3,8 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useApiKeys } from "@/store/apiKeys";
 import { useCalendar } from "@/store/calendar";
-import { CalendarDays, CalendarPlus, CalendarRange, CircleHelp, Keyboard, List, ListTree, Loader2, LogOut } from "lucide-react";
+import { CalendarDays, CalendarPlus, CalendarRange, CircleHelp, Keyboard, KeyRound, List, ListTree, Loader2, LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { removePushSubscription } from "@/lib/pushSubscription";
 import { useCockpit, type ViewMode } from "@/store/cockpit";
@@ -21,6 +22,7 @@ export function Header({ user }: { user: CockpitUser }) {
   const openCombo = useCockpit((s) => s.shortcuts.openShortcuts);
   const goHome = useCockpit((s) => s.goHome);
   const setCalendarOpen = useCalendar((s) => s.setModalOpen);
+  const setApiKeysOpen = useApiKeys((s) => s.setModalOpen);
   const startTour = useOnboarding((s) => s.startTour);
   const [signingOut, setSigningOut] = useState(false);
   const router = useRouter();
@@ -76,7 +78,14 @@ export function Header({ user }: { user: CockpitUser }) {
         <div className="flex shrink-0 items-end gap-1.5 sm:items-center sm:gap-2">
           <div className="mx-1 hidden h-8 w-px bg-black/10 sm:block xl:mx-2" />
 
-          <div className="flex min-w-0 items-center gap-3" title={`${user.name} (${user.email})`}>
+          {/* 계정: 누르면 API 연동(키 발급·폐기) */}
+          <button
+            type="button"
+            onClick={() => setApiKeysOpen(true)}
+            className="flex min-w-0 items-center gap-3 rounded-md text-left transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue/50"
+            title={`${user.name} (${user.email}) · API 연동`}
+            aria-label={`${user.name} 계정, API 연동 열기`}
+          >
             {user.avatarUrl ? (
               // Google 프로필 이미지는 외부 도메인이므로 next/image 대신 img 사용
               // eslint-disable-next-line @next/next/no-img-element
@@ -95,7 +104,12 @@ export function Header({ user }: { user: CockpitUser }) {
               <div className="truncate text-sm font-semibold">{user.name}</div>
               <div className="truncate text-xs text-ink-2">{user.email}</div>
             </div>
-          </div>
+          </button>
+
+          {/* 좁은 화면에서는 자리가 없어 숨김 → 계정 사진으로 열기 */}
+          <GlassButton onClick={() => setApiKeysOpen(true)} title="API 연동" aria-label="API 연동" className="hidden px-2 sm:inline-flex">
+            <KeyRound className="size-4 shrink-0" />
+          </GlassButton>
 
           {/* 튜토리얼 다시 보기 */}
           <GlassButton onClick={startTour} title="튜토리얼 다시 보기" aria-label="튜토리얼 다시 보기" className="px-2">

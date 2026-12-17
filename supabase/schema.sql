@@ -156,3 +156,6 @@ create policy "lunch_skips: owner only" on public.lunch_skips
 
 -- ─────────────────────── all_day_events (종일 일정: 연차·휴가·여행) ───────────────────────
 -- 테이블·RLS·Realtime 정의는 migrations/013_all_day_events.sql과 동일합니다. 휴일 지정 컬럼 is_off_day는 023.
+
+-- ─────────────────────── 외부 연동 API (/api/v1) ───────────────────────
+-- api_keys·todo_deletions·api_authenticate()와 삭제 로그 트리거는 migrations/024_external_api.sql을 실행하세요.
