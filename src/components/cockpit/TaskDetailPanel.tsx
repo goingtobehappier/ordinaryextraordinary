@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDays, CalendarOff, CalendarRange, Check, ChevronDown, Clock, Loader2, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
+import { CalendarDays, CalendarOff, CalendarRange, Check, ChevronDown, Clock, Loader2, Pencil, Plus, Repeat as RepeatIcon, RotateCw, SkipForward, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loadTodoDetail, saveTodoDetail, toSubtasks, type Detail } from "@/lib/todoDetails";
 import { DETAIL_REMOTE_EVENT, type RemoteDetail } from "@/hooks/useRealtimeSync";
@@ -614,26 +614,13 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
           </div>
           <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto scroll-thin">
             {subtasks.map((s) => (
-              <li key={s.id} className="group flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-black/[0.03]">
-                <button
-                  onClick={() => updateSubtasks(subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)))}
-                  className={cn(
-                    "flex size-[18px] shrink-0 items-center justify-center rounded-md border-[1.5px] transition-colors",
-                    s.done ? "border-apple-blue bg-apple-blue" : "border-black/20 hover:border-apple-blue",
-                  )}
-                  aria-label={s.done ? "완료 취소" : "완료"}
-                >
-                  <Check className={cn("size-3 text-white", !s.done && "opacity-0")} strokeWidth={3} />
-                </button>
-                <span className={cn("flex-1 truncate text-sm", s.done && "text-ink-2 line-through")}>{s.text}</span>
-                <button
-                  onClick={() => updateSubtasks(subtasks.filter((x) => x.id !== s.id))}
-                  className="rounded p-0.5 text-ink-2 opacity-0 transition-opacity hover:bg-black/5 group-hover:opacity-100"
-                  aria-label="하위 작업 삭제"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </li>
+              <SubtaskRow
+                key={s.id}
+                subtask={s}
+                onToggle={() => updateSubtasks(subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)))}
+                onRename={(text) => updateSubtasks(subtasks.map((x) => (x.id === s.id ? { ...x, text } : x)))}
+                onDelete={() => updateSubtasks(subtasks.filter((x) => x.id !== s.id))}
+              />
             ))}
           </ul>
           <form
@@ -657,6 +644,122 @@ export function DetailBody({ todo, variant = "panel" }: { todo: Todo; variant?: 
         </div>
       </div>
     </GlassPanel>
+  );
+}
+
+const SUBTASK_ACTION =
+  "flex size-7 shrink-0 items-center justify-center rounded-md text-ink-2 outline-none transition-colors focus-visible:ring-2 pointer-coarse:size-9";
+
+/**
+ * 하위 작업 한 줄: 완료 체크 · 제목(클릭하면 인라인 수정) · 수정 · 삭제.
+ * 수정 중 Enter·포커스 이동 = 저장, Esc = 취소. 빈 값은 저장하지 않음
+ */
+function SubtaskRow({
+  subtask,
+  onToggle,
+  onRename,
+  onDelete,
+}: {
+  subtask: Subtask;
+  onToggle: () => void;
+  onRename: (text: string) => void;
+  onDelete: () => void;
+}) {
+  /** null = 보기 상태, 문자열 = 수정 중인 값 */
+  const [draft, setDraft] = useState<string | null>(null);
+  const textRef = useRef<HTMLButtonElement>(null);
+  /** Enter·Esc로 끝낸 뒤 제목으로 포커스를 돌려줌 (이때 따라오는 blur는 무시) */
+  const refocus = useRef(false);
+  const editing = draft !== null;
+
+  useEffect(() => {
+    if (editing || !refocus.current) return;
+    refocus.current = false;
+    textRef.current?.focus();
+  }, [editing]);
+
+  function commit() {
+    const text = draft?.trim();
+    if (text && text !== subtask.text) onRename(text);
+    setDraft(null);
+  }
+
+  return (
+    <li className="flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-black/[0.03]">
+      <button
+        type="button"
+        onClick={onToggle}
+        className={cn(
+          "mr-1 flex size-[18px] shrink-0 items-center justify-center rounded-md border-[1.5px] transition-colors",
+          subtask.done ? "border-apple-blue bg-apple-blue" : "border-black/20 hover:border-apple-blue",
+        )}
+        aria-label={`${subtask.text} ${subtask.done ? "완료 취소" : "완료"}`}
+      >
+        <Check className={cn("size-3 text-white", !subtask.done && "opacity-0")} strokeWidth={3} />
+      </button>
+      {editing ? (
+        <input
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            if (!refocus.current) commit();
+          }}
+          onKeyDown={(e) => {
+            // 한글 조합 중의 Enter·Esc는 글자 확정용이므로 무시
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (!draft.trim()) return; // 빈 값: 저장하지 않고 계속 수정
+              refocus.current = true;
+              commit();
+            } else if (e.key === "Escape") {
+              // 상세 패널까지 닫히지 않도록 전파를 막음
+              e.preventDefault();
+              e.stopPropagation();
+              refocus.current = true;
+              setDraft(null);
+            }
+          }}
+          className="h-7 min-w-0 flex-1 rounded-md bg-white/90 px-1.5 text-sm outline-none ring-2 ring-apple-blue/40 aria-invalid:ring-[#c4271d]/50"
+          aria-label="하위 작업 제목 수정"
+          aria-invalid={!draft.trim()}
+        />
+      ) : (
+        <button
+          ref={textRef}
+          type="button"
+          onClick={() => setDraft(subtask.text)}
+          className={cn(
+            "h-7 min-w-0 flex-1 cursor-text truncate rounded-md px-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-apple-blue/40 pointer-coarse:h-9",
+            subtask.done && "text-ink-2 line-through",
+          )}
+          title={subtask.text}
+        >
+          {subtask.text}
+        </button>
+      )}
+      {!editing && (
+        <button
+          type="button"
+          onClick={() => setDraft(subtask.text)}
+          className={cn(SUBTASK_ACTION, "hover:bg-black/5 hover:text-ink focus-visible:ring-apple-blue/50")}
+          aria-label={`${subtask.text} 수정`}
+          title="수정"
+        >
+          <Pencil className="size-3.5" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onDelete}
+        className={cn(SUBTASK_ACTION, "hover:bg-[#c4271d]/10 hover:text-[#c4271d] focus-visible:ring-[#c4271d]/40")}
+        aria-label={`${subtask.text} 삭제`}
+        title="삭제"
+      >
+        <Trash2 className="size-3.5" />
+      </button>
+    </li>
   );
 }
 
