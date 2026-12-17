@@ -1,8 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-// /api/v1은 라우트가 API 키를 직접 검증해 JSON 401을 돌려줌 (openapi.json은 공개)
-const PUBLIC_PATHS = ["/login", "/auth", "/api/v1"];
+const PUBLIC_PATHS = ["/login", "/auth"];
 
 /** 모든 요청에서 Supabase 세션을 갱신하고, 비로그인 사용자는 /login으로 보냅니다. */
 export async function updateSession(request: NextRequest) {
