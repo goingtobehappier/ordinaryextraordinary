@@ -6,7 +6,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   GripVertical,
   Loader2,
   Plus,
@@ -14,6 +13,7 @@ import {
   Settings2,
   Tags,
   Trash2,
+  X,
 } from "lucide-react";
 import { DEFAULT_TAG, useCockpit } from "@/store/cockpit";
 import { useAssistant } from "@/store/assistant";
@@ -371,8 +371,8 @@ function UntimedStrip({ todos, date, maxHeight }: { todos: Todo[]; date: string;
 
 // ───────────────────────────── 추가 폼 ─────────────────────────────
 /**
- * 키보드 동선: 할 일 → (Enter) 시작 → 종료 → 1차 태그 → 2차 태그 → (Enter) 추가
- *  - 시간 칸이 비어 있거나 두 번째 Enter → 시간 없이 1차 태그로
+ * 키보드 동선: 할 일 → (Enter) 1차 태그 → 2차 태그 → (Enter) 추가
+ *  - 시간 입력칸은 없음: 시간은 타임블록에서 배정 (목록에서 끌어다 놓기 / 빈 칸 클릭 후 입력)
  *  - 1차 태그 Enter → 선택값(없으면 '업무') 확정 후 2차 태그로
  *  - 2차 태그 Enter → 제출 (비어 있으면 '기타업무')
  */
@@ -382,8 +382,8 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
   const combo = useCockpit((s) => s.shortcuts.newTodo);
 
   const [title, setTitle] = useState("");
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
+  /** 타임블록 빈 칸을 눌러 고른 시간 (1시간). null이면 시간 없이 추가 */
+  const [slot, setSlot] = useState<{ start: string; end: string } | null>(null);
   const [category, setCategory] = useState<Category | null>(null);
   const [tagChips, setTagChips] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
@@ -391,21 +391,16 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
   /** 기간 업무 종료일 (선택). 비우거나 시작일 이하면 하루짜리 */
   const [endDate, setEndDate] = useState("");
   const [saving, setSaving] = useState(false);
-  const [timeError, setTimeError] = useState(false);
 
   const titleRef = useRef<HTMLInputElement>(null);
-  const startRef = useRef<HTMLInputElement>(null);
-  const endRef = useRef<HTMLInputElement>(null);
   const categoryRef = useRef<HTMLButtonElement>(null);
   const tagsRef = useRef<HTMLInputElement>(null);
 
-  // 타임라인 빈 칸 클릭 → 시작/종료(1시간)를 채우고 제목에 포커스
+  // 타임블록 빈 칸 클릭 → 그 시간(1시간)을 기억하고 제목에 포커스
   const [appliedNonce, setAppliedNonce] = useState<number | null>(null);
   if (prefill && prefill.nonce !== appliedNonce) {
     setAppliedNonce(prefill.nonce);
-    setStart(prefill.start);
-    setEnd(minutesToTime(timeToMinutes(prefill.start)! + 60));
-    setTimeError(false);
+    setSlot({ start: prefill.start, end: minutesToTime(timeToMinutes(prefill.start)! + 60) });
   }
   useEffect(() => {
     if (prefill) titleRef.current?.focus();
@@ -418,27 +413,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
     if (e.key === "Escape") e.currentTarget.blur();
     if (!isEnter(e)) return;
     e.preventDefault();
-    if (title.trim()) startRef.current?.focus();
-  }
-
-  function onStartKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (!isEnter(e)) return;
-    e.preventDefault();
-    if (!e.currentTarget.value) {
-      // 시간 미입력 → 시간 없이 태그로
-      setStart("");
-      setEnd("");
-      setTimeError(false);
-      categoryRef.current?.focus();
-    } else {
-      endRef.current?.focus();
-    }
-  }
-
-  function onEndKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (!isEnter(e)) return;
-    e.preventDefault();
-    categoryRef.current?.focus();
+    if (title.trim()) categoryRef.current?.focus();
   }
 
   async function submit(finalTags?: string[]) {
@@ -446,11 +421,6 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
     if (saving) return;
     if (!t) {
       titleRef.current?.focus();
-      return;
-    }
-    if (start && end && end <= start) {
-      setTimeError(true);
-      startRef.current?.focus();
       return;
     }
     setSaving(true);
@@ -467,23 +437,21 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
       category: resolved.category,
       date: selectedDate,
       end_date: repeat === "none" && endDate > selectedDate ? endDate : null,
-      // 시간·반복은 선택 사항: 비우면 null / 반복 없음
-      start_time: start || null,
-      end_time: start ? end || null : null,
+      // 시간은 타임블록 빈 칸을 눌러 추가할 때만 있음 (그 외에는 null → 목록에서 끌어다 배정)
+      start_time: slot?.start ?? null,
+      end_time: slot?.end ?? null,
       tags: resolved.tags,
       repeat,
     });
     setSaving(false);
     if (created) {
       setTitle("");
-      setStart("");
-      setEnd("");
+      setSlot(null);
       setCategory(null);
       setTagChips([]);
       setTagDraft("");
       setRepeat("none");
       setEndDate("");
-      setTimeError(false);
       titleRef.current?.focus();
     }
   }
@@ -495,12 +463,12 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
         void submit();
       }}
       data-tour="quick-add"
-      // 패널 폭 기준(화면 폭 아님: 좌우 열 너비를 조절할 수 있음). 1520px 미만이면 제목 입력이 윗줄 전체,
-      // 시간·태그·반복·추가는 아랫줄에서 줄바꿈 → 제목칸이 다른 칸에 밀려 찌그러지지 않음
-      // 라이트모드: 제목은 최소 280px(패널이 더 좁으면 한 줄 전체)를 먼저 확보하고 시간이 옆에, 나머지는 아랫줄로
-      className="flex flex-wrap items-center gap-2 border-b border-black/5 px-4 py-3 sm:px-6 @min-[1520px]:flex-nowrap lite:gap-1.5 lite:px-3 lite:py-1.5"
+      // 패널 폭 기준(화면 폭 아님: 좌우 열 너비를 조절할 수 있음). 1100px 이상이면 전체가 한 줄,
+      // 그보다 좁으면 제목 입력이 윗줄 전체, 나머지는 아랫줄 → 제목칸이 다른 칸에 밀려 찌그러지지 않음
+      // 라이트모드: 제목은 최소 280px(패널이 더 좁으면 한 줄 전체)를 먼저 확보하고 남는 폭에 나머지가 이어짐
+      className="flex flex-wrap items-center gap-2 border-b border-black/5 px-4 py-3 sm:px-6 @min-[1100px]:flex-nowrap lite:gap-1.5 lite:px-3 lite:py-1.5"
     >
-      <div className="relative min-w-0 flex-1 basis-full @min-[1520px]:basis-0 lite:grow-[3] lite:basis-[280px]">
+      <div className="relative min-w-0 flex-1 basis-full @min-[1100px]:basis-0 lite:grow-[3] lite:basis-[280px]">
         <Plus className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-apple-blue" />
         <GlassInput
           id={NEW_TODO_INPUT_ID}
@@ -508,7 +476,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={onTitleKeyDown}
-          placeholder="할 일 → Enter → 시간 → 1차 태그 → #2차 태그 → Enter"
+          placeholder="할 일 → Enter → 1차 태그 → #2차 태그 → Enter"
           className="w-full truncate pl-9 pr-3 @min-[480px]:pr-20 lite:h-8 lite:pl-8 lite:pr-10"
           maxLength={300}
           autoComplete="off"
@@ -519,40 +487,22 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
           ))}
         </span>
       </div>
-      <div
-        className={cn(
-          "flex h-9 shrink-0 items-center gap-1 rounded-md border border-black/5 bg-white/60 px-2 text-sm lite:h-8 lite:px-1.5 lite:text-xs",
-          timeError && "ring-2 ring-[#ff3b30]/50",
-        )}
-        title={timeError ? "종료 시간은 시작 시간 이후여야 합니다" : "시간 (선택)"}
-      >
-        <Clock className="size-3.5 text-ink-2" />
-        <input
-          ref={startRef}
-          type="time"
-          value={start}
-          onKeyDown={onStartKeyDown}
-          onChange={(e) => {
-            setStart(e.target.value);
-            setTimeError(false);
+      {/* 타임블록 빈 칸을 눌렀을 때만 보이는 표시 (입력칸 아님). 누르면 시간 없이 추가 */}
+      {slot && (
+        <button
+          type="button"
+          onClick={() => {
+            setSlot(null);
+            titleRef.current?.focus();
           }}
-          className="bg-transparent tabular-nums outline-none"
-          aria-label="시작 시간 (선택)"
-        />
-        <span className="text-ink-2">–</span>
-        <input
-          ref={endRef}
-          type="time"
-          value={end}
-          onKeyDown={onEndKeyDown}
-          onChange={(e) => {
-            setEnd(e.target.value);
-            setTimeError(false);
-          }}
-          className="bg-transparent tabular-nums outline-none"
-          aria-label="종료 시간 (선택)"
-        />
-      </div>
+          title="타임블록에서 고른 시간 · 누르면 시간 없이 추가"
+          aria-label={`타임블록에서 고른 시간 ${slot.start}–${slot.end} 지우기`}
+          className="flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-apple-blue/10 px-2 text-xs font-medium tabular-nums text-[#0057b8] outline-none hover:bg-apple-blue/15 focus-visible:ring-2 focus-visible:ring-apple-blue/40 lite:h-8 lite:px-1.5"
+        >
+          {slot.start}–{slot.end}
+          <X className="size-3" aria-hidden />
+        </button>
+      )}
       {/* 기간(선택): 선택한 날짜부터 이 날짜까지 이어지는 업무. 반복 일정에는 쓰지 않음 */}
       {repeat === "none" && (
         <label
@@ -598,7 +548,7 @@ function AddTodoForm({ prefill }: { prefill: { start: string; nonce: number } | 
         draft={tagDraft}
         onDraftChange={setTagDraft}
         onSubmit={(tags) => void submit(tags)}
-        className="min-w-[160px] flex-1 @min-[1520px]:w-56 @min-[1520px]:flex-none lite:min-w-[104px] lite:[&>div]:h-8"
+        className="min-w-[160px] flex-1 @min-[1100px]:w-56 @min-[1100px]:flex-none lite:min-w-[104px] lite:[&>div]:h-8"
       />
       <select
         value={repeat}
