@@ -1,7 +1,15 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { ApiError, GoogleGenAI, type Content, type GenerateContentResponse, type Part } from "@google/genai";
 import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
-import { MUTATING_TOOLS, TOOL_DECLARATIONS, runTool, type ToolContext } from "@/lib/assistant/tools";
+import {
+  DELETE_LIMIT,
+  MUTATING_TOOLS,
+  TOOL_DECLARATIONS,
+  executeConfirmedDelete,
+  runTool,
+  type ToolContext,
+} from "@/lib/assistant/tools";
 import { createClient } from "@/lib/supabase/server";
 
 /** 도구 호출 왕복이 여러 번 일어날 수 있어 기본보다 넉넉히 */
@@ -26,8 +34,82 @@ type Stage = "config" | "auth" | "request" | "gemini" | "server";
 type ChatMessage = { role: "user" | "assistant"; content: string };
 type ActionLog = { tool: string; args: Record<string, unknown>; result: Record<string, unknown> };
 
-const fail = (stage: Stage, message: string, status: number, extra?: Record<string, unknown>) =>
-  NextResponse.json({ error: message, stage, ...extra }, { status });
+const fail = (stage: Stage, message: string, status: number, extra?: Record<string, unknown>, headers?: HeadersInit) =>
+  NextResponse.json({ error: message, stage, ...extra }, { status, headers });
+
+// ───────────────────────────── 호출 횟수 제한 ─────────────────────────────
+
+/**
+ * 사용자별 호출 제한 (Gemini 비용·남용 방지). 서버 인스턴스 메모리 기준이라
+ * 서버리스 인스턴스가 여러 개면 인스턴스마다 따로 센다(대략적 상한). 엄격한 전역 제한은 Upstash 등 외부 저장소 필요.
+ */
+const RATE_LIMITS = [
+  { windowMs: 60_000, max: 10, label: "1분" },
+  { windowMs: 24 * 60 * 60_000, max: 300, label: "하루" },
+] as const;
+const RATE_MAX_USERS = 5_000;
+const hits = new Map<string, number[]>();
+
+/** 허용되면 null, 초과면 다시 시도까지 남은 초 */
+function rateLimit(userId: string, now = Date.now()): { retryAfter: number; label: string } | null {
+  const longest = RATE_LIMITS[RATE_LIMITS.length - 1].windowMs;
+  const list = (hits.get(userId) ?? []).filter((t) => now - t < longest);
+  for (const { windowMs, max, label } of RATE_LIMITS) {
+    const inWindow = list.filter((t) => now - t < windowMs);
+    if (inWindow.length >= max) {
+      hits.set(userId, list);
+      return { retryAfter: Math.max(1, Math.ceil((inWindow[0] + windowMs - now) / 1000)), label };
+    }
+  }
+  list.push(now);
+  if (!hits.has(userId) && hits.size >= RATE_MAX_USERS) hits.delete(hits.keys().next().value!);
+  hits.set(userId, list);
+  return null;
+}
+
+// ───────────────────────────── 삭제 확인 토큰 ─────────────────────────────
+
+/**
+ * 삭제는 모델이 아니라 사용자가 화면의 확인 버튼을 눌렀을 때만 실행.
+ * delete_todos 결과로 (사용자, 대상 id, 만료) 서명 토큰을 만들어 내려주고, 확인 요청에서 검증 후 삭제.
+ * 서명 키는 서버 전용 비밀값(ASSISTANT_CONFIRM_SECRET, 없으면 GEMINI_API_KEY에서 파생)이라 클라이언트가 위조할 수 없음.
+ */
+const CONFIRM_TTL_MS = 10 * 60_000;
+type PendingDelete = { token: string; todos: { id: string; title: string; date: string; start_time: string | null }[] };
+
+const confirmKey = (apiKey: string) =>
+  createHmac("sha256", process.env.ASSISTANT_CONFIRM_SECRET?.trim() || apiKey).update("oe-assistant-delete-confirm-v1").digest();
+
+function signDelete(key: Buffer, userId: string, ids: string[], now = Date.now()): string {
+  const payload = Buffer.from(JSON.stringify({ u: userId, ids: [...ids].sort(), exp: now + CONFIRM_TTL_MS })).toString("base64url");
+  const sig = createHmac("sha256", key).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyDelete(key: Buffer, userId: string, token: unknown): string[] | null {
+  if (typeof token !== "string" || token.length > 8_000) return null;
+  const [payload, sig] = token.split(".");
+  if (!payload || !sig) return null;
+  const expected = createHmac("sha256", key).update(payload).digest();
+  const given = Buffer.from(sig, "base64url");
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { u?: unknown; ids?: unknown; exp?: unknown };
+    if (data.u !== userId || typeof data.exp !== "number" || data.exp < Date.now() || !Array.isArray(data.ids)) return null;
+    const ids = data.ids.filter((v): v is string => typeof v === "string").slice(0, DELETE_LIMIT);
+    return ids.length ? ids : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 이번 요청에서 모델이 확정한 삭제 대상 (여러 번 호출됐으면 마지막 것) */
+function pendingDeleteOf(actions: ActionLog[], key: Buffer, userId: string): PendingDelete | undefined {
+  const last = [...actions].reverse().find((a) => a.tool === "delete_todos" && a.result.needsConfirmation === true);
+  const todos = (last?.result.todos ?? []) as PendingDelete["todos"];
+  if (!todos.length) return undefined;
+  return { token: signDelete(key, userId, todos.map((t) => t.id)), todos };
+}
 
 // ───────────────────────────── 날짜 (KST) ─────────────────────────────
 
@@ -66,14 +148,14 @@ function systemPrompt(today: string): string {
     "- 수정: update_todos — 제목 변경, 날짜 이동(newDate), 시간 지정·변경(start_time/end_time), 시간 해제(clearTime → 시간 미지정 할 일), 완료 체크·해제(done), 1차 태그(category)·2차 태그(tags/addTags/removeTags), 반복 설정(repeat)",
     "- 미완료 일정 일괄 이월: carry_over_todos",
     "- 세부 메모: update_todo_memo — 이어 쓰기(append, 기본) / 전체 교체(replace) / 비우기(clear)",
-    "- 완전 삭제: delete_todos (세부 메모·하위 작업 포함)",
+    "- 삭제 요청: delete_todos (세부 메모·하위 작업 포함). 실제 삭제는 사용자가 화면의 '삭제' 확인 버튼을 눌러야 실행된다",
     "",
     "절대 규칙:",
     "- 사용자가 요청한 작업만 정확히 실행한다. 요청과 다른 대체 동작을 임의로 하지 않는다. 예: 삭제 요청에 날짜 이동·완료 처리, 시간 변경 요청에 날짜 변경, 메모 수정 요청에 일정 삭제 — 모두 금지. 요청대로 할 수 없으면 실행하지 말고 이유를 짧게 알린 뒤 사용자에게 묻는다.",
     "- 수정할 때는 사용자가 말한 속성만 넣는다. 말하지 않은 속성(시간·태그·날짜 등)은 건드리지 않는다.",
     "- 수정·삭제 대상은 id로 지정한다. id를 모르면 먼저 search_todos로 찾고, 후보가 여러 개라 특정되지 않으면 실행하지 말고 후보를 보여 묻는다.",
-    "- 삭제 안전장치: 대상이 1~2건으로 명확히 특정되면 확인 없이 바로 delete_todos로 삭제하고 결과(제목·날짜)를 보고한다. 3건 이상이거나 대상이 모호하면 먼저 삭제할 목록(날짜·시간·제목)을 나열해 확인을 받고, 사용자가 동의한 뒤에만 delete_todos(confirmed=true)를 호출한다. 도구가 needsConfirmation을 돌려주면 아직 아무것도 지우지 않은 것이다.",
-    "- 반복 일정의 완료 체크는 해당 날짜(occurrenceDate)에만 기록된다. 반복 일정을 삭제하면 모든 반복이 함께 사라지므로, 삭제 전 '반복 일정 전체가 삭제된다'는 점을 알리고 확인을 받는다.",
+    "- 삭제 안전장치: delete_todos는 건수와 관계없이 아무것도 지우지 않고 확인 목록만 만든다(needsConfirmation). 결과를 받으면 삭제할 목록(날짜·시간·제목)을 나열하고 '아래 삭제 버튼을 누르면 삭제됩니다'라고 안내한다. '삭제했습니다'라고 말하지 않는다. 대상이 모호하면 delete_todos를 호출하지 말고 먼저 후보를 보여 묻는다.",
+    "- 반복 일정의 완료 체크는 해당 날짜(occurrenceDate)에만 기록된다. 반복 일정을 삭제하면 모든 반복이 함께 사라지므로, 삭제 안내 때 '반복 일정 전체가 삭제된다'는 점을 함께 알린다.",
     "",
     "세부 메모 (세컨드 브레인의 유일한 기록 창구):",
     "- 업무 재료(참고 자료·진행 내용)와 회고·사용 도구·노하우를 모두 일정의 '세부 메모'에 기록하고 조회한다.",
@@ -196,17 +278,46 @@ export async function POST(request: NextRequest) {
     return fail("auth", `로그인이 필요합니다. (${auth.reason})`, 401);
   }
 
+  const limited = rateLimit(auth.userId);
+  if (limited) {
+    return fail(
+      "request",
+      `${limited.label} 호출 한도를 넘었습니다. ${limited.retryAfter}초 후 다시 시도해 주세요.`,
+      429,
+      undefined,
+      { "Retry-After": String(limited.retryAfter) },
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
   } catch {
     return fail("request", "요청 본문(JSON)이 올바르지 않습니다.", 400);
   }
-  const messages = parseMessages(body);
-  if (!messages) return fail("request", "messages 마지막 항목은 사용자 메시지여야 합니다.", 400);
 
   const today = kstToday();
   const ctx: ToolContext = { supabase: auth.supabase, userId: auth.userId, today };
+  const signKey = confirmKey(apiKey);
+
+  // 사용자가 화면의 '삭제' 확인 버튼을 누른 요청 → 모델을 거치지 않고 서명된 대상만 삭제
+  const confirmToken = (body as { confirmDelete?: unknown } | null)?.confirmDelete;
+  if (confirmToken !== undefined) {
+    const ids = verifyDelete(signKey, auth.userId, confirmToken);
+    if (!ids) return fail("request", "삭제 확인이 만료되었거나 올바르지 않습니다. 다시 요청해 주세요.", 400);
+    const result = await executeConfirmedDelete(ids, ctx);
+    const actions: ActionLog[] = [{ tool: "delete_todos", args: { todoIds: ids }, result }];
+    if (result.error) {
+      return fail("server", `삭제하지 못했습니다: ${String(result.error)}`, 500, { actions, changed: false });
+    }
+    const done = (result.todos ?? []) as PendingDelete["todos"];
+    const lines = done.map((t) => `• ${t.date}${t.start_time ? ` ${t.start_time}` : ""} ${t.title}`);
+    return NextResponse.json({ reply: [`${done.length}건을 삭제했습니다.`, ...lines].join("\n"), actions, changed: true, model: null });
+  }
+
+  const messages = parseMessages(body);
+  if (!messages) return fail("request", "messages 마지막 항목은 사용자 메시지여야 합니다.", 400);
+
   const ai = new GoogleGenAI({ apiKey });
   let model = PRIMARY_MODEL;
 
@@ -253,7 +364,8 @@ export async function POST(request: NextRequest) {
             : blocked
               ? `응답이 차단되었습니다. (${blocked})`
               : `응답을 생성하지 못했습니다.${finish ? ` (${finish})` : ""}`);
-        return NextResponse.json({ reply, actions, changed: hasChanges(actions), model });
+        const pendingDelete = pendingDeleteOf(actions, signKey, auth.userId);
+        return NextResponse.json({ reply, actions, changed: hasChanges(actions), model, ...(pendingDelete ? { pendingDelete } : {}) });
       }
 
       // 모델의 함수 호출 턴을 그대로 기록 (thought signature 보존 — Gemini 3 이후 필수)

@@ -124,9 +124,7 @@ async function loadCategories(ctx: ToolContext): Promise<string[]> {
 // ───────────────────────────── 도구 정의 ─────────────────────────────
 
 const UPDATE_LIMIT = 30;
-const DELETE_LIMIT = 50;
-/** 이 건수 이상 삭제는 사용자 확인(confirmed=true) 없이는 실행하지 않음 */
-const DELETE_CONFIRM_AT = 3;
+export const DELETE_LIMIT = 50;
 const TITLE_MAX = 300;
 const MEMO_MAX = 10_000;
 
@@ -251,12 +249,11 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: "delete_todos",
-    description: `일정을 완전히 삭제한다(세부 메모·하위 작업 포함, 되돌릴 수 없음). 사용자가 삭제를 요청했을 때만 쓴다. 대상은 반드시 id로 지정한다(모르면 먼저 search_todos). ${DELETE_CONFIRM_AT}건 이상이면 confirmed 없이 호출할 경우 삭제하지 않고 대상 목록만 돌려주므로, 목록을 사용자에게 보여 확인받은 뒤 confirmed=true로 다시 호출한다.`,
+    description: `일정 삭제를 요청한다(세부 메모·하위 작업 포함, 되돌릴 수 없음). 사용자가 삭제를 요청했을 때만 쓴다. 대상은 반드시 id로 지정한다(모르면 먼저 search_todos). 이 도구는 바로 지우지 않고 삭제 대상 목록만 확정해 돌려주며(needsConfirmation), 실제 삭제는 사용자가 화면의 '삭제' 확인 버튼을 눌러야 실행된다. 건수와 관계없이 항상 그렇다.`,
     parametersJsonSchema: {
       type: "object",
       properties: {
         todoIds: { type: "array", items: { type: "string" }, description: `삭제할 일정 id 목록 (최대 ${DELETE_LIMIT}건)` },
-        confirmed: { type: "boolean", description: `사용자가 삭제 대상 목록을 확인하고 동의했을 때만 true (${DELETE_CONFIRM_AT}건 이상일 때 필요)` },
       },
       required: ["todoIds"],
     },
@@ -665,36 +662,53 @@ async function updateTodoMemo(args: Record<string, unknown>, ctx: ToolContext): 
   };
 }
 
-async function deleteTodos(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
-  const ids = [
-    ...new Set((Array.isArray(args.todoIds) ? args.todoIds : []).filter((v): v is string => typeof v === "string" && !!v.trim())),
-  ].slice(0, DELETE_LIMIT);
-  if (!ids.length) return { error: "삭제할 일정 id(todoIds)가 필요합니다. 모르면 먼저 search_todos로 찾으세요." };
+type DeleteTarget = { id: string; title: string; date: string; start_time: string | null };
 
+/** 삭제 대상 확인 (본인 일정만). id 중복 제거·건수 제한 */
+async function findDeleteTargets(rawIds: unknown, ctx: ToolContext) {
+  const ids = [
+    ...new Set((Array.isArray(rawIds) ? rawIds : []).filter((v): v is string => typeof v === "string" && !!v.trim())),
+  ].slice(0, DELETE_LIMIT);
+  if (!ids.length) return { error: "삭제할 일정 id(todoIds)가 필요합니다. 모르면 먼저 search_todos로 찾으세요." } as const;
   const { data, error } = await ctx.supabase
     .from("todos")
     .select("id, title, date, start_time")
     .eq("user_id", ctx.userId)
     .in("id", ids);
-  if (error) return { error: error.message };
-  const targets = (data ?? []) as { id: string; title: string; date: string; start_time: string | null }[];
+  if (error) return { error: error.message } as const;
+  const targets = ((data ?? []) as DeleteTarget[]).map((t) => ({ ...t, start_time: t.start_time?.slice(0, 5) ?? null }));
   const notFound = ids.filter((id) => !targets.some((t) => t.id === id));
+  return { targets, notFound } as const;
+}
+
+/**
+ * delete_todos (모델 호출용): 절대 바로 지우지 않음.
+ * 대상 목록만 돌려주고, route가 이 결과로 서명된 확인 토큰을 만들어 클라이언트에 확인 버튼을 띄움.
+ * 모델이 confirmed=true 등을 스스로 넣어도 삭제되지 않음 → 사람이 누른 확인만 삭제로 이어짐.
+ */
+async function deleteTodos(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const found = await findDeleteTargets(args.todoIds, ctx);
+  if ("error" in found) return { error: found.error };
+  const { targets, notFound } = found;
   if (!targets.length) return { error: "삭제할 일정을 찾지 못했습니다.", notFound };
+  return {
+    needsConfirmation: true,
+    count: targets.length,
+    todos: targets,
+    ...(notFound.length ? { notFound } : {}),
+    message: `${targets.length}건 삭제 확인 버튼을 사용자 화면에 띄웠습니다. 아직 아무것도 삭제하지 않았습니다. 사용자에게 목록(날짜·시간·제목)을 보여주고, 아래 '삭제' 버튼을 눌러야 삭제된다고 짧게 안내하세요. 반복 일정이 있으면 모든 반복이 함께 삭제된다는 점도 알리세요.`,
+  };
+}
 
-  const list = targets.map((t) => ({ id: t.id, title: t.title, date: t.date, start_time: t.start_time?.slice(0, 5) ?? null }));
-
-  // 안전장치: 다량 삭제는 사용자 확인을 받은 뒤에만
-  if (targets.length >= DELETE_CONFIRM_AT && args.confirmed !== true) {
-    return {
-      needsConfirmation: true,
-      count: targets.length,
-      todos: list,
-      message: `${targets.length}건 삭제는 사용자 확인이 필요합니다. 아래 목록을 보여주고 동의를 받으면 confirmed=true로 다시 호출하세요. 아직 아무것도 삭제하지 않았습니다.`,
-    };
-  }
+/** 사용자가 확인 버튼을 누른 뒤에만 호출 (route가 서명 토큰을 검증한 뒤 실행) */
+export async function executeConfirmedDelete(ids: string[], ctx: ToolContext): Promise<ToolResult> {
+  const found = await findDeleteTargets(ids, ctx);
+  if ("error" in found) return { error: found.error };
+  const { targets, notFound } = found;
+  if (!targets.length) return { error: "삭제할 일정을 찾지 못했습니다(이미 삭제됨).", notFound };
 
   const targetIds = targets.map((t) => t.id);
-  const removeDetails = () => ctx.supabase.from("todo_details").delete().in("todo_id", targetIds);
+  const removeDetails = () => ctx.supabase.from("todo_details").delete().eq("user_id", ctx.userId).in("todo_id", targetIds);
   const removeTodos = () => ctx.supabase.from("todos").delete().eq("user_id", ctx.userId).in("id", targetIds).select("id");
 
   let del = await removeTodos();
@@ -715,7 +729,7 @@ async function deleteTodos(args: Record<string, unknown>, ctx: ToolContext): Pro
   return {
     deleted: deletedIds.length,
     deletedIds,
-    todos: list.filter((t) => deletedIds.includes(t.id)),
+    todos: targets.filter((t) => deletedIds.includes(t.id)),
     ...(notFound.length ? { notFound } : {}),
   };
 }
@@ -738,7 +752,7 @@ export const MUTATING_TOOLS = new Set([
   "carry_over_todos",
   "update_todo_memo",
   "update_todo_detail_memo",
-  "delete_todos",
+  // delete_todos는 확인 버튼 전까지 아무것도 바꾸지 않으므로 제외 (실제 삭제는 executeConfirmedDelete)
 ]);
 
 export async function runTool(name: string, args: Record<string, unknown> | undefined, ctx: ToolContext): Promise<ToolResult> {

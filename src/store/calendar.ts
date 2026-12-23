@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { createClient } from "@/lib/supabase/client";
+import { dbSetupMessage, isMissingTableError } from "@/lib/dbSetup";
 import {
   SOURCE_COLORS,
   normalizeCalendarUrl,
@@ -41,13 +42,22 @@ const userTz = () => {
 };
 
 const sourceError = (e: { code?: string; message: string }) =>
-  e.code === "42P01" || e.code === "PGRST205"
-    ? "calendar_sources 테이블이 없습니다. supabase/migrations/007_calendar_sources.sql을 실행해 주세요."
+  isMissingTableError(e)
+    ? dbSetupMessage("외부 캘린더 연동", "M007")
     : e.code === "23505"
       ? "이미 연동된 캘린더 주소입니다."
       : e.message;
 
 let requestSeq = 0;
+
+const NO_SESSION = "로그인이 필요합니다.";
+
+/** 로그인 사용자 기준 클라이언트. RLS와 별개로 모든 조회·수정·삭제에 user_id 조건을 함께 검 */
+async function withUser() {
+  const sb = createClient();
+  const { data } = await sb.auth.getSession();
+  return { sb, userId: data.session?.user.id ?? null };
+}
 
 export const useCalendar = create<CalendarState>()((set, get) => ({
   sources: [],
@@ -61,9 +71,15 @@ export const useCalendar = create<CalendarState>()((set, get) => ({
   setModalOpen: (open) => set({ modalOpen: open }),
 
   loadSources: async () => {
-    const { data, error } = await createClient()
+    const { sb, userId } = await withUser();
+    if (!userId) {
+      set({ sources: [], sourcesLoaded: true });
+      return NO_SESSION;
+    }
+    const { data, error } = await sb
       .from("calendar_sources")
       .select("id, name, url, sync_start, color, created_at")
+      .eq("user_id", userId)
       .order("created_at");
     if (error) {
       set({ sourcesLoaded: true });
@@ -114,9 +130,11 @@ export const useCalendar = create<CalendarState>()((set, get) => ({
     const normalized = normalizeCalendarUrl(url);
     if (!normalized) return "올바른 iCal 주소(https:// 또는 webcal://)를 입력해 주세요.";
     const color = SOURCE_COLORS[get().sources.length % SOURCE_COLORS.length];
-    const { data, error } = await createClient()
+    const { sb, userId } = await withUser();
+    if (!userId) return NO_SESSION;
+    const { data, error } = await sb
       .from("calendar_sources")
-      .insert({ name: name.trim() || "외부 캘린더", url: normalized, sync_start, color })
+      .insert({ user_id: userId, name: name.trim() || "외부 캘린더", url: normalized, sync_start, color })
       .select("id, name, url, sync_start, color, created_at")
       .single();
     if (error) return sourceError(error);
@@ -128,7 +146,12 @@ export const useCalendar = create<CalendarState>()((set, get) => ({
   updateSource: async (id, patch) => {
     const prev = get().sources;
     set({ sources: prev.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
-    const { error } = await createClient().from("calendar_sources").update(patch).eq("id", id);
+    const { sb, userId } = await withUser();
+    if (!userId) {
+      set({ sources: prev });
+      return NO_SESSION;
+    }
+    const { error } = await sb.from("calendar_sources").update(patch).eq("user_id", userId).eq("id", id);
     if (error) {
       set({ sources: prev });
       return sourceError(error);
@@ -140,7 +163,12 @@ export const useCalendar = create<CalendarState>()((set, get) => ({
   removeSource: async (id) => {
     const prev = get();
     set((s) => ({ sources: s.sources.filter((x) => x.id !== id), events: s.events.filter((e) => e.sourceId !== id) }));
-    const { error } = await createClient().from("calendar_sources").delete().eq("id", id);
+    const { sb, userId } = await withUser();
+    if (!userId) {
+      set({ sources: prev.sources, events: prev.events });
+      return NO_SESSION;
+    }
+    const { error } = await sb.from("calendar_sources").delete().eq("user_id", userId).eq("id", id);
     if (error) {
       set({ sources: prev.sources, events: prev.events });
       return sourceError(error);

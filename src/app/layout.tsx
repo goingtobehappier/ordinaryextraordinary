@@ -26,14 +26,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ko" className="h-full antialiased">
       <head>
-        {/* Pretendard: 정적(Pretendard) + 가변(Pretendard Variable) */}
+        {/* Pretendard Variable(가변, 한글 dynamic subset) 하나로 모든 굵기를 커버.
+            정적 Pretendard 스타일시트는 같은 글꼴을 중복으로 받아 제거함 (--font-sans 폴백 체인은 유지) */}
         <link rel="preconnect" href="https://cdn.jsdelivr.net" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          as="style"
-          crossOrigin="anonymous"
-          href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"
-        />
         <link
           rel="stylesheet"
           as="style"

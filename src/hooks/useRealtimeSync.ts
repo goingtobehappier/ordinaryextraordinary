@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
-import { noteSchemaReady } from "@/lib/dailyNotes";
+import { NOTE_DATE_COL, NOTE_TABLE } from "@/lib/dailyNotes";
 import { useCockpit } from "@/store/cockpit";
 import { useLunch } from "@/store/lunch";
 import { useAllDay } from "@/store/allDay";
@@ -131,9 +131,10 @@ export function useRealtimeSync(userId: string) {
         .on("postgres_changes", { event: "UPDATE", schema: "public", table: "user_categories", filter }, onCategories),
     );
 
-    // ── Daily Memopad — 실제 테이블(daily_notes / 레거시 daily_memos)이 확인된 뒤 구독 ──
-    void noteSchemaReady.then(({ table, dateCol }) => {
-      if (disposed) return;
+    // ── Daily Memopad (daily_notes.date) ──
+    {
+      const table = NOTE_TABLE;
+      const dateCol = NOTE_DATE_COL;
       const onNote = (p: RealtimePostgresChangesPayload<Row>) => {
         if (p.eventType === "DELETE") return;
         const row = p.new;
@@ -155,7 +156,7 @@ export function useRealtimeSync(userId: string) {
           .on("postgres_changes", { event: "INSERT", schema: "public", table, filter }, onNote)
           .on("postgres_changes", { event: "UPDATE", schema: "public", table, filter }, onNote),
       );
-    });
+    }
 
     // ── 앱 복귀·네트워크 복구 시 놓친 변경 보정 ──
     let hiddenAt: number | null = null;

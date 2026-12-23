@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fetchIcs, IcsFetchError } from "@/lib/calendar/fetchIcs";
 import { expandIcs, isValidTimeZone } from "@/lib/calendar/ics";
 import type { CalendarResponse, CalendarSource } from "@/lib/calendar/types";
+import { dbSetupMessage, isMissingTableError } from "@/lib/dbSetup";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** 한 번에 요청할 수 있는 최대 범위 (월간 6주 그리드 + 여유) */
@@ -32,13 +33,17 @@ export async function GET(request: NextRequest) {
   } = await supabase.auth.getUser();
   if (!user) return bad("로그인이 필요합니다.", 401);
 
-  // RLS로 본인 소스만 조회됨
+  // RLS + user_id 조건으로 본인 소스만 조회
   let query = supabase.from("calendar_sources").select("id, name, url, sync_start, color, created_at").eq("user_id", user.id);
-  if (only) query = query.eq("id", only);
+  if (only) {
+    if (!/^[0-9a-f-]{36}$/i.test(only)) return bad("source 값이 올바르지 않습니다.");
+    query = query.eq("id", only);
+  }
   const { data: sources, error } = await query;
   if (error) {
-    const missing = error.code === "42P01" || error.code === "PGRST205";
-    return bad(missing ? "calendar_sources 테이블이 없습니다. 007 마이그레이션을 실행해 주세요." : error.message, 500);
+    if (isMissingTableError(error)) return bad(dbSetupMessage("외부 캘린더 연동", "M007"), 500);
+    console.error("[calendar] sources query failed", error.code, error.message);
+    return bad("외부 캘린더 목록을 불러오지 못했습니다.", 500);
   }
 
   const result: CalendarResponse = { events: [], errors: [] };

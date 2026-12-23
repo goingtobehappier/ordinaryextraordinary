@@ -52,7 +52,7 @@ function dayCounts(day: Day): string[] {
   return parts;
 }
 
-/** 기간 내 할 일 + 상세(메모·하위 작업) + 데일리 노트. 레거시 컬럼(sub_tasks, note_date)도 대비 */
+/** 기간 내 할 일 + 상세(메모·하위 작업) + 데일리 노트(daily_notes.date). 레거시 sub_tasks 컬럼만 대비 */
 async function fetchSummary(userId: string, start: string, end: string) {
   const sb = createClient();
   const warnings: string[] = [];
@@ -81,17 +81,17 @@ async function fetchSummary(userId: string, start: string, end: string) {
     return fetchDetails("todo_id, memo, subtasks:sub_tasks");
   })();
 
-  // 데일리 노트: date 컬럼이 없으면 레거시 note_date로 재시도
-  const fetchNotes = (cols: string, col: string) =>
-    fetchAllPages((from, to) =>
-      sb.from("daily_notes").select(cols).eq("user_id", userId).gte(col, start).lte(col, end).order(col, { ascending: true }).range(from, to),
-    );
-  const notesReq = (async () => {
-    const r = await fetchNotes("date, content", "date");
-    if (!isMissingColumn(r.error)) return r;
-    warnings.push("daily_notes.date");
-    return fetchNotes("date:note_date, content", "note_date");
-  })();
+  // 데일리 노트: 실제 스키마(daily_notes.date) 기준 단일 조회 — 레거시 note_date는 010 트리거가 date와 동기화
+  const notesReq = fetchAllPages((from, to) =>
+    sb
+      .from("daily_notes")
+      .select("date, content")
+      .eq("user_id", userId)
+      .gte("date", start)
+      .lte("date", end)
+      .order("date", { ascending: true })
+      .range(from, to),
+  );
 
   const [todosRes, detailsRes, notesRes] = await Promise.all([todosReq, detailsReq, notesReq]);
   if (todosRes.error) throw new Error(todosRes.error.message);
@@ -282,8 +282,7 @@ export function SummaryView() {
       {data && data.warnings.length > 0 && (
         <p className="flex items-center gap-2 border-b border-black/5 print:hidden bg-[#ff9500]/10 px-6 py-2 text-xs text-[#a35f00]">
           <TriangleAlert className="size-3.5 shrink-0" />
-          DB에 {data.warnings.join(", ")} 컬럼이 없어 기존 컬럼으로 읽었습니다. 하위 작업·당일메모 저장을 위해
-          supabase/migrations/004_details_notes_columns.sql 을 실행하세요.
+          하위 작업을 예전 DB 구조에서 읽었습니다. 정상 저장을 위해 관리자에게 DB 설정 적용을 요청해 주세요. (참조 M004)
         </p>
       )}
 

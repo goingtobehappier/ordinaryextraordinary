@@ -17,8 +17,12 @@ export type MobileTab = "manager" | "timeblock" | "month";
 
 type ActionLog = { tool?: string; result?: { deletedIds?: unknown } };
 
+/** 서버가 서명한 삭제 대기 목록 — 사용자가 '삭제' 버튼을 눌러야 실제로 지워짐 */
+export type PendingDelete = { token: string; todos: { id: string; title: string; date: string; start_time: string | null }[] };
+
 type AssistantResponse = {
   reply?: string;
+  pendingDelete?: PendingDelete;
   actions?: ActionLog[];
   changed?: boolean;
   error?: string;
@@ -84,7 +88,14 @@ class AssistantError extends Error {
   }
 }
 
-async function askAssistant(messages: ChatMessage[]): Promise<AssistantResponse> {
+const chatBody = (messages: ChatMessage[]) => ({
+  messages: messages
+    .filter((m) => !m.error)
+    .slice(-HISTORY_LIMIT)
+    .map(({ role, content }) => ({ role, content })),
+});
+
+async function askAssistant(payload: Record<string, unknown>): Promise<AssistantResponse> {
   const { data } = await createClient().auth.getSession();
   const token = data.session?.access_token;
 
@@ -96,12 +107,7 @@ async function askAssistant(messages: ChatMessage[]): Promise<AssistantResponse>
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({
-        messages: messages
-          .filter((m) => !m.error)
-          .slice(-HISTORY_LIMIT)
-          .map(({ role, content }) => ({ role, content })),
-      }),
+      body: JSON.stringify(payload),
     });
   } catch (e) {
     throw new AssistantError(`[네트워크] 서버에 연결하지 못했습니다. (${e instanceof Error ? e.message : String(e)})`, false);
@@ -142,6 +148,11 @@ type AssistantState = {
   /** 모바일 타임블록 빈 칸 탭 등: 입력창에 문구를 채워 대화 화면으로 */
   startDraft: (text: string) => void;
   send: (text: string) => Promise<void>;
+  /** O.E. Buddy가 확정한 삭제 대기 목록 (확인 버튼 표시용) */
+  pendingDelete: PendingDelete | null;
+  /** 사용자가 '삭제' 버튼을 누름 → 서명된 대상만 서버에서 삭제 */
+  confirmDelete: () => Promise<void>;
+  cancelDelete: () => void;
   reset: () => void;
 };
 
@@ -151,27 +162,32 @@ export const useAssistant = create<AssistantState>()((set, get) => ({
   pending: false,
   open: false,
   mobileTab: "manager",
+  pendingDelete: null,
   setInput: (input) => set({ input }),
   setOpen: (open) => set({ open }),
   setMobileTab: (mobileTab) => set({ mobileTab }),
   startDraft: (text) => set({ input: text, open: true, mobileTab: "manager" }),
   reset: () => {
     if (get().pending) return;
-    set({ messages: [], input: "" });
+    set({ messages: [], input: "", pendingDelete: null });
   },
   send: async (text) => {
     const content = text.trim();
     if (!content || get().pending) return;
     const next: ChatMessage[] = [...get().messages, { role: "user", content }];
-    set({ messages: next, input: "", pending: true });
+    // 새 요청을 보내면 이전 삭제 대기 목록은 무효 (새 답변이 다시 만들 수 있음)
+    set({ messages: next, input: "", pending: true, pendingDelete: null });
 
     let changed = false;
     let actions: ActionLog[] | undefined;
     try {
-      const res = await askAssistant(next);
+      const res = await askAssistant(chatBody(next));
       changed = res.changed === true;
       actions = res.actions;
-      set((s) => ({ messages: [...s.messages, { role: "assistant", content: res.reply?.trim() || "응답이 비어 있습니다." }] }));
+      set((s) => ({
+        messages: [...s.messages, { role: "assistant", content: res.reply?.trim() || "응답이 비어 있습니다." }],
+        pendingDelete: res.pendingDelete?.todos.length ? res.pendingDelete : null,
+      }));
     } catch (e) {
       // 오류여도 도구가 일부 실행됐을 수 있음 (서버가 changed·actions를 함께 돌려줌)
       changed = e instanceof AssistantError && e.changed;
@@ -183,6 +199,34 @@ export const useAssistant = create<AssistantState>()((set, get) => ({
     }
 
     // 생성·수정·이동·완료·메모·삭제 등 어떤 변경이든 → 캘린더·타임블록·미완료 목록·검색/요약·열린 상세 화면을 즉시 최신으로
+    if (changed) void applyAssistantChanges(deletedIdsOf(actions));
+  },
+  cancelDelete: () => {
+    if (!get().pendingDelete || get().pending) return;
+    set((s) => ({
+      pendingDelete: null,
+      messages: [...s.messages, { role: "assistant", content: "삭제를 취소했습니다. 아무것도 지우지 않았습니다." }],
+    }));
+  },
+  confirmDelete: async () => {
+    const target = get().pendingDelete;
+    if (!target || get().pending) return;
+    set({ pending: true, pendingDelete: null });
+    let changed = false;
+    let actions: ActionLog[] | undefined;
+    try {
+      const res = await askAssistant({ confirmDelete: target.token });
+      changed = res.changed === true;
+      actions = res.actions;
+      set((s) => ({ messages: [...s.messages, { role: "assistant", content: res.reply?.trim() || "삭제했습니다." }] }));
+    } catch (e) {
+      changed = e instanceof AssistantError && e.changed;
+      actions = e instanceof AssistantError ? e.actions : undefined;
+      const message = e instanceof Error ? e.message : "삭제하지 못했습니다.";
+      set((s) => ({ messages: [...s.messages, { role: "assistant", content: message, error: true }] }));
+    } finally {
+      set({ pending: false });
+    }
     if (changed) void applyAssistantChanges(deletedIdsOf(actions));
   },
 }));

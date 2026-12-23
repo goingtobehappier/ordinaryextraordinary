@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowUp, Loader2, Mic, RotateCcw, Square, X } from "lucide-react";
+import { ArrowUp, Loader2, Mic, RotateCcw, Square, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatLong, todayISO } from "@/lib/date";
 import { OEBuddy } from "@/components/ui/OEBuddy";
-import { ASSISTANT_NAME, QUICK_PROMPTS, useAssistant } from "@/store/assistant";
+import { ASSISTANT_NAME, QUICK_PROMPTS, useAssistant, type PendingDelete } from "@/store/assistant";
 import { OE_TRIGGER_ID } from "./FloatingAssistant";
 
 /** 모델 답변의 마크다운 강조·제목 기호를 걷어내고 목록 기호만 정리 (본문은 pre-wrap으로 표시) */
@@ -89,6 +89,9 @@ export function AssistantChat({ variant, className }: { variant: "panel" | "scre
   const send = useAssistant((s) => s.send);
   const reset = useAssistant((s) => s.reset);
   const setOpen = useAssistant((s) => s.setOpen);
+  const pendingDelete = useAssistant((s) => s.pendingDelete);
+  const confirmDelete = useAssistant((s) => s.confirmDelete);
+  const cancelDelete = useAssistant((s) => s.cancelDelete);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -107,7 +110,7 @@ export function AssistantChat({ variant, className }: { variant: "panel" | "scre
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, pending]);
+  }, [messages, pending, pendingDelete]);
 
   const submit = (text: string) => {
     if (voice.listening) voice.toggle();
@@ -222,6 +225,11 @@ export function AssistantChat({ variant, className }: { variant: "panel" | "scre
                 </div>
               </li>
             ))}
+            {pendingDelete && !pending && (
+              <li className="flex justify-start">
+                <DeleteConfirmCard target={pendingDelete} onConfirm={() => void confirmDelete()} onCancel={cancelDelete} />
+              </li>
+            )}
             {pending && (
               <li className="flex justify-start">
                 <div className="inline-flex items-center gap-2 rounded-md border border-black/[0.06] bg-[#f6f6f6] px-3 py-2 text-[13px] text-ink-2">
@@ -318,5 +326,52 @@ function QuickPrompt({
     >
       {label}
     </button>
+  );
+}
+
+/** O.E. Buddy 삭제 확인 — 사용자가 직접 '삭제'를 눌러야 서버가 지움 (모델은 스스로 삭제할 수 없음) */
+function DeleteConfirmCard({ target, onConfirm, onCancel }: { target: PendingDelete; onConfirm: () => void; onCancel: () => void }) {
+  const shown = target.todos.slice(0, 8);
+  const rest = target.todos.length - shown.length;
+  return (
+    <div
+      role="group"
+      aria-labelledby="assistant-delete-title"
+      className="w-full max-w-[85%] rounded-md border border-[#ff3b30]/20 bg-[#ff3b30]/[0.04] px-3 py-3 text-[13px] text-[#262626]"
+    >
+      <p id="assistant-delete-title" className="flex items-center gap-1.5 font-semibold">
+        <Trash2 className="size-3.5 text-[#d70015]" aria-hidden />
+        {target.todos.length}건을 삭제할까요?
+      </p>
+      <ul className="mt-2 flex flex-col gap-1 text-xs text-ink-2">
+        {shown.map((t) => (
+          <li key={t.id} className="truncate">
+            <span className="tabular-nums">
+              {t.date}
+              {t.start_time ? ` ${t.start_time}` : ""}
+            </span>{" "}
+            <span className="text-[#262626]">{t.title}</span>
+          </li>
+        ))}
+        {rest > 0 && <li>외 {rest}건</li>}
+      </ul>
+      <p className="mt-2 text-xs text-ink-2">세부 메모·하위 작업도 함께 지워지며 되돌릴 수 없습니다.</p>
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-9 flex-1 rounded-md border border-black/10 bg-white px-3 text-xs font-medium text-[#262626] transition-colors hover:bg-[#f6f6f6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#262626]/30"
+        >
+          취소
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="h-9 flex-1 rounded-md bg-[#d70015] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#b80012] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d70015]/40 focus-visible:ring-offset-2"
+        >
+          삭제
+        </button>
+      </div>
+    </div>
   );
 }

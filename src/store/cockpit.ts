@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { dbSetupMessage } from "@/lib/dbSetup";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -174,19 +175,19 @@ const isPersistedId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 /** 스키마가 앱보다 오래돼 실패한 경우 실행할 마이그레이션 안내 */
 function describeTodoError(e: { code?: string; message: string }): string {
   if (e.code === "23514" && /repeat/i.test(e.message)) {
-    return "DB가 분기·매년 반복을 아직 허용하지 않습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
+    return dbSetupMessage("분기·매년 반복", "M018");
   }
   if ((e.code === "PGRST204" || e.code === "42703") && /end_date/.test(e.message)) {
-    return "기간 업무에 필요한 컬럼이 없습니다. supabase/migrations/019_todo_range_weekly_carry.sql을 실행해 주세요.";
+    return dbSetupMessage("기간 업무", "M019");
   }
   if ((e.code === "PGRST204" || e.code === "42703") && /date_time_overrides/.test(e.message)) {
-    return "기간 업무의 날짜별 시간에 필요한 컬럼이 없습니다. supabase/migrations/020_todo_date_time_overrides.sql을 실행해 주세요.";
+    return dbSetupMessage("기간 업무 날짜별 시간", "M020");
   }
   if ((e.code === "PGRST204" || e.code === "42703") && /is_all_day/.test(e.message)) {
-    return "종일 일정에 필요한 컬럼이 없습니다. supabase/migrations/022_todo_all_day.sql을 실행해 주세요.";
+    return dbSetupMessage("종일 일정", "M022");
   }
   if ((e.code === "PGRST204" || e.code === "42703") && /skipped_dates/.test(e.message)) {
-    return "'이번 일정만 변경'에 필요한 컬럼이 없습니다. supabase/migrations/018_repeat_quarterly_yearly.sql을 실행해 주세요.";
+    return dbSetupMessage("이번 일정만 변경", "M018");
   }
   return e.message;
 }
@@ -388,6 +389,9 @@ const WINDOW_MONTHS = 2;
 /** 한 번의 구간 조회에서 받을 최대 건수 (서버 max-rows에 잘리지 않도록 페이지로 나눠 받음) */
 const RANGE_LIMIT = 20000;
 const RANGE_PAGE = 1000;
+/** 태그 목록 조회: Supabase 기본 max rows와 같은 1,000행 단위, 안전 상한 100,000행 */
+const TAG_PAGE = 1000;
+const TAG_SCAN_LIMIT = 100_000;
 /** 캐시를 이어 붙였을 때 이 일수를 넘으면 새 구간으로 교체 (메모리·Realtime 처리량 제한) */
 const MAX_CACHE_DAYS = 400;
 
@@ -646,15 +650,22 @@ export const useCockpit = create<CockpitState>()(
         // 태그 콤보박스용: 내 할 일 전체에서 사용된 태그
         const userId = uid();
         if (!userId) return;
-        const { data, error } = await supabase()
-          .from("todos")
-          .select("tags, created_at")
-          .eq("user_id", userId)
-          .order("created_at", { ascending: false })
-          .limit(5000);
-        if (error) return;
+        // .limit()만 쓰면 Supabase max rows(기본 1,000행)에서 조용히 잘려 오래된 태그가 빠짐
+        // → range()로 1,000행씩 끝까지 받음 (고유 키 id까지 정렬해 페이지 경계 중복·누락 방지)
+        const { data, error } = await fetchAllPages<{ tags: string[] | null }>(
+          (from, to) =>
+            supabase()
+              .from("todos")
+              .select("tags")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false })
+              .order("id", { ascending: false })
+              .range(from, to),
+          { pageSize: TAG_PAGE, max: TAG_SCAN_LIMIT },
+        );
+        if (error && !data.length) return;
         // 최신 할 일부터 순회 → 처음 등장한 순서가 곧 최근 사용순
-        const tags = (data ?? []).flatMap((r: { tags: string[] | null }) => r.tags ?? []);
+        const tags = data.flatMap((r) => r.tags ?? []);
         set((s) => ({
           allTags: mergeTags(s.allTags, [DEFAULT_TAG, ...tags]),
           recentTags: bumpRecent([...new Set(tags)], s.recentTags),

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
+import { dbSetupMessage } from "@/lib/dbSetup";
 import { create } from "zustand";
 import { createClient } from "@/lib/supabase/client";
 import { normalizeLabels, validateCategoryName } from "@/lib/categories";
@@ -11,7 +12,7 @@ type DbError = { code?: string; message: string };
 
 const describe = (e: DbError) =>
   e.code === "42P01" || e.code === "PGRST205" || e.code === "PGRST202" || e.code === "42883"
-    ? "태그 설정 테이블이 없습니다. supabase/migrations/014_user_categories.sql을 실행해 주세요."
+    ? dbSetupMessage("태그 설정", "M014")
     : e.message;
 
 type CategoriesState = {

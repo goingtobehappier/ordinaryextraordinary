@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { dbSetupMessage } from "@/lib/dbSetup";
 import { createClient } from "@/lib/supabase/client";
 import { useCockpit } from "./cockpit";
 import { offDayRangeMarker, setOffDayMarkerSource } from "@/lib/date";
@@ -42,9 +43,9 @@ type DbError = { code?: string; message: string };
 
 const describe = (e: DbError) =>
   e.code === "PGRST204" && /is_off_day/.test(e.message)
-    ? "휴일 지정 컬럼이 없습니다. supabase/migrations/023_all_day_events_off_day.sql을 실행해 주세요."
+    ? dbSetupMessage("휴일 지정", "M023")
     : e.code === "42P01" || e.code === "PGRST205"
-    ? "종일 일정 테이블이 없습니다. supabase/migrations/013_all_day_events.sql을 실행해 주세요."
+    ? dbSetupMessage("종일 일정", "M013")
     : e.code === "23514"
       ? "종료일은 시작일 이후여야 합니다."
       : e.message;

@@ -1,4 +1,5 @@
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
+import { dbSetupMessage } from "@/lib/dbSetup";
 import type { Subtask } from "./types";
 
 /** todo 하나당 1행: 세부 메모 + 하위 작업 */
@@ -70,11 +71,11 @@ export function describeDetailError(e: DbError): string {
     case "23503":
       return "원본 과업이 삭제되어 저장할 수 없습니다.";
     case "23502":
-      return "DB 필수 컬럼 제약에 걸렸습니다. supabase/migrations/006_todo_details_fix.sql을 실행해 주세요.";
+      return dbSetupMessage("세부 메모 저장", "M006", "23502");
     case "42P10":
     case "42703":
     case "PGRST204":
-      return "DB 스키마가 앱과 맞지 않습니다. supabase/migrations/006_todo_details_fix.sql을 실행해 주세요.";
+      return dbSetupMessage("세부 메모 저장", "M006");
     case "PGRST116":
       return "같은 과업의 상세 행이 중복되어 있습니다. 006 마이그레이션으로 정리해 주세요.";
   }
